@@ -119,6 +119,12 @@ table.asis tr.det>td{background:#fbfcfe;padding:14px}
 .terminal .chip.ok{background:#11372a;color:#5fd3a2}.terminal .chip.bad{background:#40150f;color:#ff8b7d}.terminal .chip.warn{background:#3d2c08;color:#f5c260}
 .terminal .btn{background:var(--term-2);border-color:var(--term-line);color:#e8edf5}
 .demo{margin-top:16px}
+.ultimos{width:min(640px,100%);background:var(--term-2);border-radius:14px;padding:10px 14px}
+.ultimos .ut{font-size:12px;color:#8a96aa;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+.ultimos .ul{display:flex;gap:12px;align-items:center;padding:5px 0;border-top:1px solid var(--term-line);font-size:17px}
+.ultimos .ut+.ul{border-top:0}.ultimos .ul.nuevo{font-weight:700}
+.ultimos .uh{font-variant-numeric:tabular-nums;color:#aab5c6;width:52px}.ultimos .un{flex:1}
+.ultimos .ue{color:#5fd3a2}.ultimos .us{color:#8fb4ff}
 .demo summary{cursor:pointer;font-weight:700;padding:6px 0}
 .simgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-top:10px}
 .simgrid button{text-align:left;border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 10px;cursor:pointer}
@@ -254,7 +260,7 @@ function audit(actor, accion, detalle) { appendChained(DB.audit, { actor, accion
    LÓGICA DE REGISTRO
    ========================================================================= */
 const S = { view: 'terminal', adminTab: 'panel', auth: { admin: false, insp: null, trab: null }, simOffline: false, nfc: 'inactivo',
-  nfcCapture: null, lastScan: null, flash: null, modal: null, mes: mesActual(),
+  nfcCapture: null, recientes: {}, flash: null, modal: null, mes: mesActual(),
   ff: { emp: '', desde: '', hasta: '' }, inspEmp: '', inspDet: null, repEmp: '', editEmp: null, prefill: null, asisSec: '', asisEmp: null, asisNivel: '5' };
 
 const esDemo = () => DB.modo !== 'real';
@@ -320,13 +326,14 @@ function fichar(uidRaw, origen) {
   const e = DB.empleados.find(x => x.uid === uid && x.activo);
   if (!e) { audit('terminal', 'TARJETA_DESCONOCIDA', fmtUid(uid)); saveDB(); S.uidPendiente = { uid, t: Date.now() };
     return flash('error', 'Tarjeta no asignada', `Código ${fmtUid(uid)} · Un responsable puede asignarla con el botón de abajo`); }
-  if (S.lastScan && S.lastScan.uid === uid && Date.now() - S.lastScan.t < DB.config.antiRebote * 1000)
-    return flash('info', e.nombre.split(' ')[0], 'Su fichaje ya se registró hace unos segundos');
+  const prev = S.recientes[uid], espera = DB.config.antiRebote * 1000;
+  if (prev && Date.now() - prev < espera)
+    return flash('info', e.nombre.split(' ')[0], `Tu fichaje ya está registrado. Podrás volver a pasar la tarjeta en ${Math.ceil((espera - (Date.now() - prev)) / 1000)} s`);
   const tipo = estaDentro(e.id) ? 'SALIDA' : 'ENTRADA';
   const rec = { tipo, empleadoId: e.id, uid, ts: new Date().toISOString(), origen, terminal: DB.config.terminalId };
   if (online()) appendChained(DB.ledger, { ...rec, offline: false });
   else DB.queue.push({ ...rec, offline: true });
-  S.lastScan = { uid, t: Date.now() };
+  S.recientes[uid] = Date.now();
   saveDB();
   feedback(tipo);
   flash(tipo === 'ENTRADA' ? 'in' : 'out', tipo, e.nombre, `${tipo === 'ENTRADA' ? 'Entrada' : 'Salida'} registrada a las ${fmtHoraS(rec.ts)}${online() ? '' : ' · guardado sin conexión'}`);
@@ -653,7 +660,7 @@ let flashTimer = null;
 function flash(type, title, name, sub) {
   if (sub === undefined) { sub = name; name = ''; }
   S.flash = { type, title, name, sub };
-  clearTimeout(flashTimer); flashTimer = setTimeout(() => { S.flash = null; if (S.view === 'terminal') render(); }, 3500);
+  clearTimeout(flashTimer); flashTimer = setTimeout(() => { S.flash = null; if (S.view === 'terminal') render(); }, 2500);
   if (S.view === 'terminal') render();
 }
 let toastTimer = null;
@@ -701,6 +708,7 @@ function vTerminal() {
     <div class="tclock" id="tclock"></div><div class="tdate" id="tdate"></div>
     ${tap}
     ${S.uidPendiente && Date.now() - S.uidPendiente.t < 90000 ? `<button class="btn" style="font-size:18px;padding:12px 20px" data-act="asignarTarjeta">Asignar la tarjeta ${esc(fmtUid(S.uidPendiente.uid))} a un empleado</button>` : ''}
+    ${ultimosHTML()}
     <div class="tstatus">${nfcChip}
       <span class="chip ${online() ? 'ok' : 'bad'}"><span class="dot"></span>${online() ? 'Conectado' : 'Sin conexión · los fichajes se guardan en el terminal'}</span>
       ${DB.queue.length ? `<span class="chip warn">${DB.queue.length} fichaje(s) pendientes de sincronizar</span>` : ''}
@@ -713,6 +721,14 @@ function vTerminal() {
       <button class="btn" data-act="simUnknown">Llavero desconocido</button></div>
     ${SECCIONES.map(sec => { const l = act.filter(e => e.seccion === sec); return l.length ? `<h3 style="margin:14px 0 0;font-size:14px">${sec}</h3><div class="simgrid">${l.map(e => `<button data-act="simTap" data-uid="${e.uid}"><b>${esc(e.nombre)}</b><span>${esc(e.puesto)} · ${estaDentro(e.id) ? '🟢 dentro' : '⚪ fuera'}</span></button>`).join('')}</div>` : ''; }).join('')}
   </details>` : ''}`;
+}
+
+function ultimosHTML() {
+  const hoy = dayKey(new Date());
+  const l = [...DB.ledger.filter(r => (r.tipo === 'ENTRADA' || r.tipo === 'SALIDA') && r.origen !== 'MANUAL'), ...DB.queue]
+    .filter(r => dayKey(r.ts) === hoy).sort((a, b) => (a.registradoEn || a.ts) < (b.registradoEn || b.ts) ? -1 : 1).slice(-6).reverse();
+  if (!l.length) return '';
+  return `<div class="ultimos"><div class="ut">Últimos fichajes</div>${l.map((r, i) => `<div class="ul${i === 0 ? ' nuevo' : ''}"><span class="uh">${fmtHora(r.ts)}</span><span class="un">${esc(emp(r.empleadoId)?.nombre || '?')}</span><span class="${r.tipo === 'ENTRADA' ? 'ue' : 'us'}">${r.tipo === 'ENTRADA' ? 'Entrada' : 'Salida'}</span></div>`).join('')}</div>`;
 }
 
 /* ---------- Trabajador ---------- */
@@ -1106,7 +1122,7 @@ const FORM = {
     if (!f.emp || !S.uidPendiente) return toast('Selecciona un empleado');
     const e = emp(f.emp), uid = S.uidPendiente.uid, otro = DB.empleados.find(x => x.uid === uid && x.id !== e.id);
     if (otro) return toast(`Esa tarjeta ya es de ${otro.nombre}`);
-    const antes = e.uid; e.uid = uid; S.uidPendiente = null; S.lastScan = null; S.modal = null;
+    const antes = e.uid; e.uid = uid; S.uidPendiente = null; delete S.recientes[uid]; S.modal = null;
     audit('Administración', 'ASIGNACION_TARJETA', `${e.nombre} · tarjeta ${fmtUid(uid)}${antes ? ' (sustituye a ' + fmtUid(antes) + ')' : ''}`); saveDB();
     flash('in', 'Tarjeta asignada', e.nombre, 'Ya puede fichar con ella'); render();
   },
