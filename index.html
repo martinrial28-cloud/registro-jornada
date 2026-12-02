@@ -944,6 +944,7 @@ function aEmpleados() {
       <div class="row" style="grid-column:1/-1"><button type="button" class="btn" data-act="leerLlavero">Leer tarjeta con NFC</button><button type="button" class="btn" data-act="genUid">Generar UID de prueba</button>
         <span style="flex:1"></span><button type="button" class="btn" data-act="cancelEmp">Cancelar</button><button class="btn p">Guardar</button></div>
     </form></div>` : ''}
+  ${esDemo() ? `<div class="banner warn row" style="justify-content:space-between;align-items:center">Estás viendo empleados de demostración.<button class="btn p" data-act="cargarPlantilla">Cargar la plantilla real del taller</button></div>` : ''}
   <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h3 style="margin:0">Plantilla (${DB.empleados.filter(e => e.activo).length} activos)</h3><button class="btn p" data-act="newEmp">Alta de empleado</button></div>
   <p class="muted small">Los empleados no se eliminan: se dan de baja para conservar su registro durante ${DB.config.retencionAnios} años.</p>
   <div class="tw"><table class="t"><thead><tr><th>Nombre</th><th>NIF</th><th>Puesto</th><th>Sección</th><th>Horario</th><th>Jornada</th><th>Tarjeta</th><th>Estado</th><th></th></tr></thead><tbody>
@@ -979,6 +980,7 @@ function aAuditoria() {
   </div>
   <div class="card"><h3>${esDemo() ? 'Herramientas de la demo' : 'Copias de seguridad'}</h3><div class="row">
     <button class="btn" data-act="backup">Exportar copia de seguridad (JSON)</button>
+    ${esDemo() ? '<button class="btn p" data-act="cargarPlantilla">Cargar la plantilla real del taller</button>' : ''}
     <label class="btn">Importar copia o plantilla<input type="file" accept="application/json,.json" data-act-change="import" hidden></label>
     ${esDemo() ? `<button class="btn d" data-act="tamper" title="Modifica directamente un asiento sin pasar por la aplicación, como haría un intento de manipulación">Simular manipulación del registro</button>
     <button class="btn d" data-act="reset">Reiniciar datos de demostración</button>` : ''}</div></div>
@@ -1041,6 +1043,11 @@ const ACT = {
       <label class="f">PIN de administración<input name="pin" type="password" inputmode="numeric" required></label>
       <div class="row"><button type="button" class="btn" data-act="closeModal">Cancelar</button><button class="btn p">Asignar</button></div></form>`);
   },
+  cargarPlantilla: () => modal('Cargar la plantilla real del taller', `<p>Se van a <b>borrar los datos de demostración</b> de este dispositivo y empezará un registro nuevo y vacío con la plantilla real.</p>
+      <form data-form="plantillaCifrada" class="grid"><label class="f">Contraseña de la plantilla<input name="pw" required autocomplete="off" autocapitalize="none"></label>
+      <label class="f">Nuevo PIN de administración (mín. 4 cifras)<input name="pin" inputmode="numeric" minlength="4" required></label>
+      <label class="f">Código de acceso de Inspección / representantes<input name="cod" minlength="6" required></label>
+      <div class="row"><button type="button" class="btn" data-act="closeModal">Cancelar</button><button class="btn d">Borrar demo y cargar plantilla</button></div></form>`),
   confirmarPlantilla: () => { const p = S.plantilla; modal('Cargar plantilla real', `<p>Se van a <b>borrar los datos de demostración</b> de este dispositivo y empezará un registro nuevo y vacío con <b>${p.empleados.length} empleados</b> de ${esc(p.empresa?.razon || '')}.</p>
       <p class="small muted">Elige ahora el PIN de administración y el código de Inspección definitivos (el 1234 de la demo deja de valer).</p>
       <form data-form="plantilla" class="grid"><label class="f">Nuevo PIN de administración (mín. 4 cifras)<input name="pin" inputmode="numeric" minlength="4" required></label>
@@ -1102,6 +1109,12 @@ const FORM = {
     const antes = e.uid; e.uid = uid; S.uidPendiente = null; S.lastScan = null; S.modal = null;
     audit('Administración', 'ASIGNACION_TARJETA', `${e.nombre} · tarjeta ${fmtUid(uid)}${antes ? ' (sustituye a ' + fmtUid(antes) + ')' : ''}`); saveDB();
     flash('in', 'Tarjeta asignada', e.nombre, 'Ya puede fichar con ella'); render();
+  },
+  plantillaCifrada: f => {
+    if (!/^\d{4,}$/.test(f.pin)) return toast('El PIN debe tener al menos 4 cifras');
+    toast('Descifrando plantilla…');
+    descifrarPlantilla(f.pw).then(p => { S.plantilla = p; FORM.plantilla({ pin: f.pin, cod: f.cod }); })
+      .catch(err => toast('No se pudo cargar: ' + err.message));
   },
   plantilla: f => {
     if (!/^\d{4,}$/.test(f.pin)) return toast('El PIN debe tener al menos 4 cifras');
@@ -1175,6 +1188,17 @@ setInterval(() => { if (DB.queue.length && online()) sincronizar(); }, 10000);
    DATOS DE DEMOSTRACIÓN (ficticios)
    ========================================================================= */
 const CONFIG_DEF = { adminPin: '1234', codigoInspeccion: 'ITSS-2026', terminalId: 'TAB-MOSTRADOR-OR', antiRebote: 30, maxDiaria: 9, horasEnCurso: 16, retencionAnios: 4, v2: true };
+
+/** Descarga plantilla.enc.json del mismo sitio y la descifra con la contraseña (PBKDF2 + AES-GCM). */
+async function descifrarPlantilla(pw) {
+  if (!crypto.subtle) throw new Error('el navegador no permite descifrar aquí (hace falta https)');
+  const r = await fetch('plantilla.enc.json', { cache: 'no-store' }); if (!r.ok) throw new Error('no se encuentra la plantilla en el servidor');
+  const j = await r.json(), b = x => Uint8Array.from(atob(x), c => c.charCodeAt(0));
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw.trim()), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b(j.salt), iterations: j.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  let plano; try { plano = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b(j.iv) }, key, b(j.data)); } catch (e) { throw new Error('contraseña incorrecta'); }
+  return JSON.parse(new TextDecoder().decode(plano));
+}
 
 /** Sustituye los datos de demostración por la plantilla real y empieza un registro vacío. */
 function iniciarRegistroReal(p, adminPin, codigoInspeccion) {
