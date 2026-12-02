@@ -1,0 +1,1235 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Registro de jornada · Talleres Fariñas (demo)</title>
+<!--
+  DEMO — Sistema de registro de jornada (sustituto de Sygna by Siweb)
+  Requisitos (TFG, apdo. "Digitalización del control de presencia"):
+   1. Registro digital inalterable (RD-ley 8/2019, art. 34.9 ET) -> cadena de hashes SHA-256,
+      las correcciones son asientos nuevos con motivo y autor; nunca se modifica ni borra nada.
+   2. Datos completos: empresa, trabajador, fecha, inicio y fin de cada tramo.
+   3. Archivado y búsqueda rápida.
+   4. Conservación 4 años + informes en formato estándar (PDF / Excel).
+   5. Acceso telemático de solo lectura para Inspección y representantes.
+   + Fichaje con llavero NFC (Web NFC en Chrome Android), < 5 s, sin tocar la pantalla.
+   + Gestión administrativa: subsanar olvidos de forma trazable.
+   + Funcionamiento offline con sincronización posterior.
+   + Sin biometría.
+  En esta demo todo se guarda en el navegador (localStorage). La versión definitiva
+  sustituirá la capa "DB" por un servidor con base de datos (ver sección ALMACENAMIENTO).
+-->
+<style>
+:root{
+  --bg:#f3f4f6;--card:#fff;--ink:#151a22;--muted:#5d6675;--line:#e1e4ea;
+  --accent:#1446a0;--accent-2:#0d3278;--accent-bg:#e7eefb;
+  --ok:#0f7b56;--ok-bg:#e1f3ea;--warn:#9a5800;--warn-bg:#fcefd9;--bad:#b42318;--bad-bg:#fde7e4;
+  --term:#0c1016;--term-2:#151b24;--term-line:#273041;
+  --r:10px;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.4}
+button,input,select,textarea{font:inherit}
+header.top{display:flex;align-items:center;gap:18px;padding:10px 18px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;margin-right:auto}
+.logo{width:38px;height:38px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800;letter-spacing:.5px}
+.brand b{display:block}.brand small{color:var(--muted);font-size:12px}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav button{border:0;background:transparent;padding:8px 12px;border-radius:8px;cursor:pointer;color:var(--muted);font-weight:600}
+nav button:hover{background:var(--bg);color:var(--ink)}
+nav button.on{background:var(--accent-bg);color:var(--accent)}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:12.5px;font-weight:600;background:var(--bg);color:var(--muted);white-space:nowrap}
+.chip .dot{width:8px;height:8px;border-radius:50%;background:currentColor}
+.chip.ok{background:var(--ok-bg);color:var(--ok)}.chip.warn{background:var(--warn-bg);color:var(--warn)}.chip.bad{background:var(--bad-bg);color:var(--bad)}.chip.info{background:var(--accent-bg);color:var(--accent)}
+main{max-width:1240px;margin:0 auto;padding:20px 18px 60px}
+h1,h2,h3{margin:0 0 10px;line-height:1.2}h2{font-size:20px}h3{font-size:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px;margin-bottom:16px}
+.muted{color:var(--muted)}.small{font-size:13px}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+.grid{display:grid;gap:14px}.g4{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}.g2{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted);font-weight:600}
+input,select,textarea{border:1px solid #cfd4dc;border-radius:8px;padding:8px 10px;background:#fff;color:var(--ink);min-width:0}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--accent-bg);border-color:var(--accent)}
+.btn{border:1px solid #cfd4dc;background:#fff;color:var(--ink);padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:600;white-space:nowrap}
+.btn:hover{background:var(--bg)}
+.btn.p{background:var(--accent);border-color:var(--accent);color:#fff}.btn.p:hover{background:var(--accent-2)}
+.btn.d{color:var(--bad);border-color:#f0c4bf}.btn.d:hover{background:var(--bad-bg)}
+.btn.s{padding:4px 9px;font-size:13px}
+table.t{width:100%;border-collapse:collapse;font-size:14px}
+table.t th{text-align:left;font-size:12px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);padding:8px;border-bottom:1px solid var(--line);background:#fafbfc;position:sticky;top:0}
+table.t td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+table.t tr.anul td{color:#98a1b0;text-decoration:line-through}
+table.t tr.anul td.keep{text-decoration:none}
+.tw{overflow:auto;max-height:560px;border:1px solid var(--line);border-radius:8px}
+.lv{display:inline-block;padding:1px 7px;border-radius:5px;font-size:11.5px;font-weight:700;margin:1px 2px 1px 0;white-space:nowrap}
+.lv5{background:#fff3c4;color:#7a5a00}.lv10{background:#ffe0bd;color:#934600}.lv15{background:#ffd0c8;color:#a3241a}.lv20{background:#b42318;color:#fff}
+.badge{display:inline-block;min-width:18px;padding:0 5px;border-radius:9px;background:var(--bad);color:#fff;font-size:11px;line-height:18px;text-align:center;margin-left:4px}
+table.asis tr.grp td{background:#f6f7f9;font-weight:700;font-size:12.5px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted)}
+table.asis tr.click{cursor:pointer}table.asis tr.click:hover td,table.asis tr.sel td{background:#f7f9fd}
+table.asis tr.det>td{background:#fbfcfe;padding:14px}
+.bar{height:10px;background:#edf0f4;border-radius:5px;overflow:hidden;margin:4px 0}
+.bar span{display:block;height:100%;background:var(--accent);border-radius:5px}.bar span.over{background:var(--warn)}.bar span.under{background:#8aa2c8}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.cal .h{font-size:12px;font-weight:700;color:var(--muted);text-align:center}
+.cal .d{position:relative;border:1px solid var(--line);border-radius:8px;padding:6px 7px;min-height:78px;font-size:12px;background:#fff}
+.cal .d b{font-size:13px}.cal .d .hh{font-weight:700;font-size:14px;margin:2px 0}
+.cal .d.trab{background:#eef7f2;border-color:#cfe8dc}.cal .d.falta{background:var(--bad-bg);border-color:#f0b8b0;color:var(--bad)}
+.cal .d.just{background:var(--accent-bg);border-color:#c8d6f2;color:var(--accent-2)}
+.cal .d.finde,.cal .d.fest,.cal .d.fuera{background:#f6f7f8;color:#9aa1ad}.cal .d.fut{opacity:.45}.cal .d.pend{background:var(--warn-bg);color:var(--warn)}
+.cal .d.hoy{outline:2px solid var(--accent);outline-offset:1px}
+.cal .d .x{position:absolute;top:3px;right:5px;border:0;background:none;cursor:pointer;color:inherit;font-size:15px}
+.cal .d .btn.s{margin-top:4px;padding:2px 6px;font-size:11.5px}
+.sw{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:4px;vertical-align:-1px;border:1px solid var(--line)}
+.sw.trab{background:#eef7f2}.sw.falta{background:var(--bad-bg)}.sw.just{background:var(--accent-bg)}.sw.finde{background:#f6f7f8}
+@media(max-width:700px){.cal .d{min-height:58px;padding:4px}.cal .d .hh{font-size:12px}}
+.secs{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.pres{list-style:none;margin:0;padding:0}
+.pres li{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--line)}
+.pres li:last-child{border-bottom:0}
+.pres li>span:nth-child(2){flex:1}.pres small{display:block;color:var(--muted);font-size:12px}
+.pres em{font-style:normal;font-size:12.5px;color:var(--muted);white-space:nowrap}
+.pres .dot{width:10px;height:10px;border-radius:50%;background:#c4cad4;flex:none}.pres .dot.in{background:var(--ok)}
+.pres li.out>span:nth-child(2){color:var(--muted)}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px}
+.kpi .v{font-size:28px;font-weight:800;margin-top:2px}.kpi .l{font-size:12.5px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.4px}
+.kpi.ok .v{color:var(--ok)}.kpi.bad .v{color:var(--bad)}.kpi.warn .v{color:var(--warn)}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:16px;flex-wrap:wrap}
+.tabs button{border:0;background:none;padding:9px 14px;cursor:pointer;font-weight:600;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button.on{color:var(--accent);border-color:var(--accent)}
+.banner{padding:12px 14px;border-radius:8px;margin-bottom:14px;font-weight:600}
+.banner.ok{background:var(--ok-bg);color:var(--ok)}.banner.bad{background:var(--bad-bg);color:var(--bad)}.banner.info{background:var(--accent-bg);color:var(--accent-2)}.banner.warn{background:var(--warn-bg);color:var(--warn)}
+.tag{display:inline-block;padding:1px 7px;border-radius:5px;font-size:11.5px;font-weight:700;margin:1px 2px 1px 0;background:var(--bg);color:var(--muted)}
+.tag.in{background:var(--ok-bg);color:var(--ok)}.tag.out{background:var(--accent-bg);color:var(--accent)}.tag.man{background:var(--warn-bg);color:var(--warn)}.tag.off{background:#ece8fb;color:#5b3fb5}.tag.an{background:var(--bad-bg);color:var(--bad)}
+.login{max-width:420px;margin:40px auto}
+.hint{background:var(--bg);border-radius:8px;padding:8px 10px;font-size:12.5px;color:var(--muted);margin-top:12px}
+
+/* ---------- Terminal ---------- */
+.terminal{background:var(--term);color:#e8edf5;border-radius:16px;padding:28px;min-height:calc(100vh - 170px);display:flex;flex-direction:column;align-items:center;gap:18px;user-select:none}
+.tclock{font-size:clamp(56px,11vw,120px);font-weight:800;letter-spacing:2px;font-variant-numeric:tabular-nums;line-height:1}
+.tdate{color:#9aa6b8;font-size:20px;text-transform:capitalize}
+.tap{flex:1;width:min(640px,100%);min-height:300px;border-radius:24px;border:2px dashed var(--term-line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:24px;transition:background .2s}
+.tap .big{font-size:30px;font-weight:700}.tap small{color:#8a96aa;font-size:16px}
+.tap svg{width:110px;height:110px;opacity:.9;animation:pulse 2.4s ease-in-out infinite}
+@keyframes pulse{50%{transform:scale(1.06);opacity:.6}}
+.tap.in{background:#0f5c3f;border:0}.tap.out{background:#143f8a;border:0}.tap.error{background:#8c1d14;border:0}.tap.info{background:#5b4a14;border:0}
+.tap .ft{font-size:clamp(34px,6vw,54px);font-weight:800;letter-spacing:1px}.tap .fn{font-size:30px;font-weight:700}.tap .fs{font-size:20px;color:#dfe6f1}
+.tstatus{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.terminal .chip{background:var(--term-2);color:#aab5c6}
+.terminal .chip.ok{background:#11372a;color:#5fd3a2}.terminal .chip.bad{background:#40150f;color:#ff8b7d}.terminal .chip.warn{background:#3d2c08;color:#f5c260}
+.terminal .btn{background:var(--term-2);border-color:var(--term-line);color:#e8edf5}
+.demo{margin-top:16px}
+.demo summary{cursor:pointer;font-weight:700;padding:6px 0}
+.simgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-top:10px}
+.simgrid button{text-align:left;border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 10px;cursor:pointer}
+.simgrid button:hover{border-color:var(--accent)}
+.simgrid b{display:block;font-size:14px}.simgrid span{font-size:12px;color:var(--muted)}
+
+/* ---------- Modal / toast ---------- */
+.modal-bg{position:fixed;inset:0;background:rgba(10,15,25,.45);display:grid;place-items:center;z-index:50;padding:16px}
+.modal{background:#fff;border-radius:12px;padding:20px;width:min(520px,100%);max-height:90vh;overflow:auto}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#151a22;color:#fff;padding:10px 16px;border-radius:8px;z-index:60;font-size:14px;max-width:90vw;display:none}
+
+/* ---------- Informe impreso ---------- */
+#print-area{display:none}
+@media print{
+  body{background:#fff}
+  header.top,main,#toast,#modal-root{display:none!important}
+  #print-area{display:block}
+  @page{size:A4;margin:14mm}
+}
+.rep{page-break-after:always;font-size:11pt;color:#000}
+.rep:last-child{page-break-after:auto}
+.rep h1{font-size:16pt;margin:0}
+.rep .sub{margin:2px 0 10px;color:#333}
+.rep table{width:100%;border-collapse:collapse}
+.rep .meta td{padding:3px 4px;font-size:10pt;border:1px solid #bbb}
+.rep .det{margin-top:10px}
+.rep .det th,.rep .det td{border:1px solid #999;padding:3px 5px;font-size:9.5pt;text-align:left}
+.rep .det th{background:#e8ecf3}
+.rep .det tr.we td{background:#f4f4f4;color:#666}
+.rep .sum{margin-top:8px;font-size:10pt}
+.rep .sig{display:flex;gap:40px;margin-top:36px}
+.rep .sig div{flex:1;border-top:1px solid #000;padding-top:4px;font-size:10pt}
+.rep .foot{margin-top:14px;font-size:8pt;color:#444;word-break:break-all}
+</style>
+<script async src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">TF</span><div><b>Talleres Fariñas</b><small>Registro de jornada · demo</small></div></div>
+  <nav id="nav"></nav>
+  <div id="status" class="row" style="gap:6px"></div>
+</header>
+<main id="app"></main>
+<div id="modal-root"></div>
+<div id="toast"></div>
+<div id="print-area"></div>
+
+<script>
+'use strict';
+/* =========================================================================
+   UTILIDADES
+   ========================================================================= */
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2, '0');
+const DIAS = ['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'];
+const MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+const dayKey = d => { d = new Date(d); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
+const fmtHora = d => { d = new Date(d); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const fmtHoraS = d => { d = new Date(d); return `${fmtHora(d)}:${pad(d.getSeconds())}`; };
+const fmtFecha = d => { d = new Date(d); return `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()}`; };
+const fmtFH = d => `${fmtFecha(d)} ${fmtHoraS(d)}`;
+const fmtDur = min => { const m = Math.round(min || 0); return `${Math.floor(m/60)}:${pad(m%60)}`; };
+const keyToDate = k => { const [y,m,d] = k.split('-').map(Number); return new Date(y, m-1, d); };
+const mesActual = () => { const d = new Date(); if (d.getDate() <= 7) d.setDate(0); /* primera semana: mostrar el mes anterior completo */ return `${d.getFullYear()}-${pad(d.getMonth()+1)}`; };
+const normUid = u => String(u || '').toUpperCase().replace(/[^0-9A-F]/g, '');
+const fmtUid = u => (normUid(u).match(/.{1,2}/g) || []).join(':');
+const SECCIONES = ['Taller de mecánica', 'Taller de pintura', 'Taller de chapa', 'Oficina'];
+const seccionPorPuesto = p => /pint/i.test(p) ? 'Taller de pintura' : /chap/i.test(p) ? 'Taller de chapa' : /recep|admin|recamb|oficina|gerenc|contab/i.test(p) ? 'Oficina' : 'Taller de mecánica';
+const horarioPorPuesto = p => /recep|admin/i.test(p) ? ['08:30', '15:30'] : ['08:00', '15:00'];
+const TIPOS_AUSENCIA = ['Vacaciones', 'Baja médica (IT)', 'Permiso retribuido', 'Asunto propio', 'Formación', 'Otro'];
+const toMin = h => { if (!h) return null; const [a, b] = h.split(':').map(Number); return a * 60 + b; };
+const minDia = ts => { const d = new Date(ts); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; };
+const nivelRetraso = m => m > 20 ? 20 : m > 15 ? 15 : m > 10 ? 10 : m > 5 ? 5 : 0;
+const lvChip = (min, pre = '') => `<span class="lv lv${nivelRetraso(min)}" title="Retraso de ${min} min">${pre}+${min}'</span>`;
+const byTs = (a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0;
+
+/* SHA-256 síncrono (sin dependencias; válido también abriendo el archivo con file://) */
+const SHA_K = new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+function sha256(str) {
+  const msg = new TextEncoder().encode(str), l = msg.length, total = ((l + 9 + 63) >> 6) << 6;
+  const buf = new Uint8Array(total); buf.set(msg); buf[l] = 0x80;
+  const dv = new DataView(buf.buffer), bits = l * 8;
+  dv.setUint32(total - 4, bits >>> 0); dv.setUint32(total - 8, Math.floor(bits / 4294967296));
+  const h = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  const w = new Uint32Array(64), rot = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let o = 0; o < total; o += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(o + i*4);
+    for (let i = 16; i < 64; i++) {
+      const a = w[i-15], b = w[i-2];
+      w[i] = (w[i-16] + (rot(a,7) ^ rot(a,18) ^ (a >>> 3)) + w[i-7] + (rot(b,17) ^ rot(b,19) ^ (b >>> 10))) | 0;
+    }
+    let [a,b,c,d,e,f,g,k] = h;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (k + (rot(e,6) ^ rot(e,11) ^ rot(e,25)) + ((e & f) ^ (~e & g)) + SHA_K[i] + w[i]) | 0;
+      const t2 = ((rot(a,2) ^ rot(a,13) ^ rot(a,22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    h[0]=(h[0]+a)|0; h[1]=(h[1]+b)|0; h[2]=(h[2]+c)|0; h[3]=(h[3]+d)|0; h[4]=(h[4]+e)|0; h[5]=(h[5]+f)|0; h[6]=(h[6]+g)|0; h[7]=(h[7]+k)|0;
+  }
+  return h.map(x => (x >>> 0).toString(16).padStart(8, '0')).join('');
+}
+
+/* =========================================================================
+   ALMACENAMIENTO  (demo: localStorage · definitivo: API + base de datos)
+   ========================================================================= */
+const STORE_KEY = 'tf_registro_jornada_v1';
+let DB = null;
+function loadDB() { try { const r = localStorage.getItem(STORE_KEY); return r ? JSON.parse(r) : null; } catch (e) { return null; } }
+function saveDB() { try { localStorage.setItem(STORE_KEY, JSON.stringify(DB)); } catch (e) { /* sin almacenamiento: la demo sigue en memoria */ } }
+
+/* ---------- Cadena de integridad (registro inalterable) ---------- */
+const GENESIS = '0'.repeat(64);
+const canon = o => JSON.stringify(o, Object.keys(o).filter(k => k !== 'hash').sort());
+function appendChained(arr, rec) {
+  const r = { seq: arr.length + 1, ...rec, registradoEn: rec.registradoEn || new Date().toISOString(), prevHash: arr.length ? arr[arr.length-1].hash : GENESIS };
+  r.hash = sha256(canon(r));
+  arr.push(r);
+  return r;
+}
+function verifyChain(arr) {
+  let prev = GENESIS;
+  for (let i = 0; i < arr.length; i++) {
+    const r = arr[i];
+    if (r.seq !== i + 1 || r.prevHash !== prev || sha256(canon(r)) !== r.hash) return { ok: false, brokenAt: r.seq ?? i + 1, count: arr.length };
+    prev = r.hash;
+  }
+  return { ok: true, count: arr.length, head: prev };
+}
+function audit(actor, accion, detalle) { appendChained(DB.audit, { actor, accion, detalle: String(detalle ?? '') }); }
+
+/* =========================================================================
+   LÓGICA DE REGISTRO
+   ========================================================================= */
+const S = { view: 'terminal', adminTab: 'panel', auth: { admin: false, insp: null, trab: null }, simOffline: false, nfc: 'inactivo',
+  nfcCapture: null, lastScan: null, flash: null, modal: null, mes: mesActual(),
+  ff: { emp: '', desde: '', hasta: '' }, inspEmp: '', inspDet: null, repEmp: '', editEmp: null, prefill: null, asisSec: '', asisEmp: null, asisNivel: '5' };
+
+const online = () => navigator.onLine && !S.simOffline;
+const emp = id => DB.empleados.find(e => e.id === id);
+const anuladas = () => new Set(DB.ledger.filter(r => r.tipo === 'ANULACION').map(r => r.ref));
+function marcajesEfectivos(empId) {
+  const an = anuladas();
+  return DB.ledger.filter(r => (r.tipo === 'ENTRADA' || r.tipo === 'SALIDA') && !an.has(r.seq) && (!empId || r.empleadoId === empId)).sort(byTs);
+}
+
+/** Agrupa los marcajes en tramos entrada→salida por día y detecta incidencias y alertas normativas. */
+function calcularJornadas(empId) {
+  const ms = marcajesEfectivos(empId), tramos = [];
+  let open = null;
+  for (const m of ms) {
+    if (m.tipo === 'ENTRADA') { if (open) tramos.push({ in: open, out: null }); open = m; }
+    else if (open) { tramos.push({ in: open, out: m }); open = null; }
+    else tramos.push({ in: null, out: m });
+  }
+  if (open) tramos.push({ in: open, out: null });
+  const lim = DB.config.horasEnCurso * 3600e3, maxDia = DB.config.maxDiaria * 60, dias = {};
+  tramos.forEach((t, i) => {
+    const k = dayKey((t.in || t.out).ts);
+    const d = dias[k] ??= { fecha: k, tramos: [], min: 0, inc: [], alertas: [] };
+    d.tramos.push(t);
+    if (t.in && t.out) {
+      t.min = (new Date(t.out.ts) - new Date(t.in.ts)) / 60000; d.min += t.min;
+      if (t.min > 360) d.alertas.push(`Tramo de ${fmtDur(t.min)} h sin pausa registrada (art. 34.4 ET: descanso ≥ 15 min si supera 6 h)`);
+    } else if (t.in && i === tramos.length - 1 && Date.now() - new Date(t.in.ts) < lim) t.enCurso = true;
+    else if (t.in) d.inc.push('Falta fichaje de salida');
+    else d.inc.push('Falta fichaje de entrada');
+  });
+  const keys = Object.keys(dias).sort();
+  keys.forEach((k, i) => {
+    const d = dias[k];
+    if (d.min > maxDia) d.alertas.push(`${fmtDur(d.min)} h trabajadas: supera ${DB.config.maxDiaria} h ordinarias diarias (art. 34.3 ET)`);
+    const prev = dias[keys[i-1]];
+    if (prev) {
+      const lastOut = prev.tramos.map(t => t.out).filter(Boolean).pop(), firstIn = d.tramos.map(t => t.in).find(Boolean);
+      if (lastOut && firstIn) {
+        const h = (new Date(firstIn.ts) - new Date(lastOut.ts)) / 3600e3;
+        if (h < 12) d.alertas.push(`Solo ${h.toFixed(1)} h de descanso entre jornadas (art. 34.3 ET: mínimo 12 h)`);
+      }
+    }
+  });
+  return dias;
+}
+
+function ultimoMarcaje(empId) {
+  const items = [...marcajesEfectivos(empId), ...DB.queue.filter(q => q.empleadoId === empId)].sort(byTs);
+  return items[items.length - 1];
+}
+function estaDentro(empId) {
+  const l = ultimoMarcaje(empId);
+  return !!(l && l.tipo === 'ENTRADA' && Date.now() - new Date(l.ts) < DB.config.horasEnCurso * 3600e3);
+}
+
+/** Punto de entrada del terminal: se llama con el UID leído por NFC (o el simulador). */
+function fichar(uidRaw, origen) {
+  const uid = normUid(uidRaw);
+  if (!uid) return flash('error', 'Lectura vacía', 'Vuelva a acercar el llavero');
+  const e = DB.empleados.find(x => x.uid === uid && x.activo);
+  if (!e) { audit('terminal', 'LLAVERO_DESCONOCIDO', fmtUid(uid)); saveDB(); return flash('error', 'Llavero no reconocido', `UID ${fmtUid(uid)} · Avise al responsable`); }
+  if (S.lastScan && S.lastScan.uid === uid && Date.now() - S.lastScan.t < DB.config.antiRebote * 1000)
+    return flash('info', e.nombre.split(' ')[0], 'Su fichaje ya se registró hace unos segundos');
+  const tipo = estaDentro(e.id) ? 'SALIDA' : 'ENTRADA';
+  const rec = { tipo, empleadoId: e.id, uid, ts: new Date().toISOString(), origen, terminal: DB.config.terminalId };
+  if (online()) appendChained(DB.ledger, { ...rec, offline: false });
+  else DB.queue.push({ ...rec, offline: true });
+  S.lastScan = { uid, t: Date.now() };
+  saveDB();
+  feedback(tipo);
+  flash(tipo === 'ENTRADA' ? 'in' : 'out', tipo, e.nombre, `${tipo === 'ENTRADA' ? 'Entrada' : 'Salida'} registrada a las ${fmtHoraS(rec.ts)}${online() ? '' : ' · guardado sin conexión'}`);
+}
+
+function sincronizar(silencioso) {
+  if (!online() || !DB.queue.length) return;
+  const n = DB.queue.length, now = new Date().toISOString();
+  DB.queue.sort(byTs).forEach(q => appendChained(DB.ledger, { ...q, offline: true, sincronizadoEn: now }));
+  DB.queue = [];
+  audit('terminal', 'SINCRONIZACION', `${n} fichaje(s) registrados sin conexión subidos al registro`);
+  saveDB();
+  if (!silencioso) toast(`Conexión recuperada: ${n} fichaje(s) sincronizados`);
+  render();
+}
+
+function anularMarcaje(seq, motivo, autor) {
+  const r = DB.ledger.find(x => x.seq === seq);
+  appendChained(DB.ledger, { tipo: 'ANULACION', ref: seq, empleadoId: r.empleadoId, ts: new Date().toISOString(), origen: 'ADMIN', motivo, autor });
+  audit(autor, 'ANULACION', `Asiento nº ${seq} (${r.tipo} ${fmtFH(r.ts)}) · ${motivo}`);
+}
+function anadirManual(empId, tsIso, tipo, motivo, autor) {
+  const r = appendChained(DB.ledger, { tipo, empleadoId: empId, uid: null, ts: tsIso, origen: 'MANUAL', offline: false, motivo, autor });
+  audit(autor, 'FICHAJE_MANUAL', `Asiento nº ${r.seq} · ${emp(empId).nombre} · ${tipo} ${fmtFH(tsIso)} · ${motivo}`);
+}
+
+/* =========================================================================
+   ASISTENCIA, RETRASOS Y FALTAS (uso interno)
+   ========================================================================= */
+const esFestivo = k => (DB.config.festivos || []).includes(k);
+const ausenciaDe = (empId, k) => DB.ausencias.find(a => a.empleadoId === empId && a.fecha === k);
+
+/** Retraso de la entrada de mañana y de tarde de un día, respecto al horario del empleado. */
+function retrasosDia(e, d) {
+  const ins = d.tramos.map(t => t.in).filter(Boolean).sort(byTs), r = {};
+  if (!ins.length) return r;
+  const firstOut = d.tramos.map(t => t.out).filter(Boolean).sort(byTs)[0];
+  const hM = toMin(e.hEntM), hT = toMin(e.hEntT);
+  let iM = ins[0];
+  if (hT != null && minDia(iM.ts) >= hT - 60) { r.sinManana = true; iM = null; }   // solo vino por la tarde
+  if (iM && hM != null) { const m = Math.floor(minDia(iM.ts) - hM); if (nivelRetraso(m)) r.m = { min: m, ts: iM.ts }; }
+  if (hT != null) {
+    const iT = r.sinManana ? ins[0] : firstOut ? ins.find(x => x.ts > firstOut.ts) : null;
+    if (iT) { const m = Math.floor(minDia(iT.ts) - hT); if (nivelRetraso(m)) r.t = { min: m, ts: iT.ts }; }
+  }
+  return r;
+}
+
+function asistenciaMes(empId, mes) {
+  const e = emp(empId), [y, m] = mes.split('-').map(Number), dias = calcularJornadas(empId), hoy = dayKey(new Date());
+  const ini = DB.config.inicioRegistro || '0000', alta = e.alta ? dayKey(e.alta) : '0000', baja = e.baja ? dayKey(e.baja) : '9999';
+  const o = { e, mes, dias: [], total: 0, diasTrab: 0, faltas: 0, just: 0, ret: { 5: 0, 10: 0, 15: 0, 20: 0 }, nRet: 0, laborables: 0, retrasos: [] };
+  for (let d = 1; d <= new Date(y, m, 0).getDate(); d++) {
+    const date = new Date(y, m - 1, d), k = dayKey(date), dow = date.getDay(), jd = dias[k], lab = dow > 0 && dow < 6 && !esFestivo(k);
+    const x = { fecha: k, d, dow, min: jd ? jd.min : 0, lab }, enPlantilla = k >= ini && k >= alta && k <= baja, aus = ausenciaDe(empId, k);
+    if (lab && enPlantilla) o.laborables++;
+    if (jd && jd.tramos.length) {
+      x.estado = 'trab'; o.diasTrab++; o.total += jd.min; x.inc = jd.inc.length; Object.assign(x, retrasosDia(e, jd));
+      [['mañana', x.m], ['tarde', x.t]].forEach(([turno, rr]) => { if (rr) { o.ret[nivelRetraso(rr.min)]++; o.nRet++; o.retrasos.push({ e, fecha: k, turno, ...rr }); } });
+    }
+    else if (k > hoy) x.estado = 'fut';
+    else if (!enPlantilla) x.estado = 'fuera';
+    else if (aus) { x.estado = 'just'; x.aus = aus; if (lab) o.just++; }
+    else if (!lab) x.estado = esFestivo(k) ? 'fest' : 'finde';
+    else if (k === hoy) x.estado = 'pend';
+    else { x.estado = 'falta'; o.faltas++; }
+    o.dias.push(x);
+  }
+  o.esperado = Math.max(0, o.laborables - o.just) * e.jornadaSemanal / 5 * 60;
+  return o;
+}
+
+/** Avisos internos de puntualidad del día en curso (incluye a quien aún no ha fichado). */
+function avisosHoy() {
+  const now = new Date(), k = dayKey(now), nowMin = minDia(now), out = [];
+  if (now.getDay() === 0 || now.getDay() === 6 || esFestivo(k)) return out;
+  for (const e of DB.empleados.filter(x => x.activo)) {
+    if (ausenciaDe(e.id, k)) continue;
+    const jd = calcularJornadas(e.id)[k], hM = toMin(e.hEntM), hT = toMin(e.hEntT);
+    const pendM = DB.queue.some(q => q.empleadoId === e.id && q.tipo === 'ENTRADA' && dayKey(q.ts) === k);
+    if (jd && jd.tramos.length) {
+      const r = retrasosDia(e, jd);
+      if (r.m) out.push({ e, turno: 'mañana', min: r.m.min, ts: r.m.ts });
+      if (r.t) out.push({ e, turno: 'tarde', min: r.t.min, ts: r.t.ts });
+      const vueltaTarde = jd.tramos.some(t => t.in && minDia(t.in.ts) >= hT - 60);
+      if (hT != null && !vueltaTarde && !estaDentro(e.id) && nowMin > hT + 5) out.push({ e, turno: 'tarde', min: Math.floor(nowMin - hT), pendiente: true });
+    } else if (!pendM && hM != null && nowMin > hM + 5) out.push({ e, turno: 'mañana', min: Math.floor(nowMin - hM), pendiente: true });
+  }
+  return out.sort((a, b) => b.min - a.min);
+}
+
+/* =========================================================================
+   INFORMES (PDF por impresión · Excel .xlsx nativo)
+   ========================================================================= */
+function informeMensual(empId, mes) {
+  const [y, m] = mes.split('-').map(Number), e = emp(empId), dias = calcularJornadas(empId), an = anuladas();
+  const anulDia = new Set(DB.ledger.filter(r => an.has(r.seq)).filter(r => r.empleadoId === empId).map(r => dayKey(r.ts)));
+  const rows = []; let total = 0, diasTrab = 0, laborables = 0, inc = 0, alertas = 0;
+  for (let d = 1; d <= new Date(y, m, 0).getDate(); d++) {
+    const date = new Date(y, m-1, d), k = dayKey(date), dd = dias[k], dow = date.getDay();
+    if (dow > 0 && dow < 6) laborables++;
+    const obs = [];
+    if (dd) {
+      const ms = dd.tramos.flatMap(t => [t.in, t.out]).filter(Boolean);
+      if (ms.some(x => x.origen === 'MANUAL')) obs.push('Incluye fichaje manual');
+      if (ms.some(x => x.offline)) obs.push('Registrado sin conexión y sincronizado');
+      obs.push(...dd.inc, ...dd.alertas); inc += dd.inc.length; alertas += dd.alertas.length;
+      if (dd.min > 0 || dd.tramos.some(t => t.enCurso)) diasTrab++;
+      total += dd.min;
+    }
+    if (anulDia.has(k)) obs.push('Contiene asientos anulados (ver registro original)');
+    rows.push({ fecha: k, dia: DIAS[dow], finde: dow === 0 || dow === 6,
+      tramos: dd ? dd.tramos.map(t => `${t.in ? fmtHora(t.in.ts) : '¿?'}–${t.out ? fmtHora(t.out.ts) : t.enCurso ? 'en curso' : '¿?'}`).join('  ·  ') : '',
+      min: dd ? dd.min : 0, obs: obs.join('; ') });
+  }
+  const esperado = laborables * (e.jornadaSemanal / 5) * 60;
+  return { e, mes, y, m, rows, total, diasTrab, laborables, esperado, inc, alertas };
+}
+function huella() { const v = verifyChain(DB.ledger); return v; }
+
+function informeHTML(r, actor) {
+  const E = DB.empresa, v = huella();
+  return `<section class="rep">
+  <h1>Registro diario de jornada</h1>
+  <div class="sub">Art. 34.9 del Estatuto de los Trabajadores · Periodo: ${MESES[r.m-1]} de ${r.y}</div>
+  <table class="meta">
+    <tr><td><b>Empresa:</b> ${esc(E.razon)}</td><td><b>CIF:</b> ${esc(E.cif)}</td></tr>
+    <tr><td><b>Centro de trabajo:</b> ${esc(E.centro)}</td><td><b>CCC:</b> ${esc(E.ccc)}</td></tr>
+    <tr><td><b>Trabajador/a:</b> ${esc(r.e.nombre)}</td><td><b>NIF:</b> ${esc(r.e.nif)}</td></tr>
+    <tr><td><b>Puesto:</b> ${esc(r.e.puesto)}</td><td><b>Jornada contratada:</b> ${r.e.jornadaSemanal} h/semana</td></tr>
+  </table>
+  <table class="det"><thead><tr><th style="width:12%">Fecha</th><th style="width:6%">Día</th><th style="width:34%">Tramos (inicio–fin)</th><th style="width:8%">Horas</th><th>Observaciones</th></tr></thead><tbody>
+  ${r.rows.map(x => `<tr class="${x.finde ? 'we' : ''}"><td>${fmtFecha(keyToDate(x.fecha))}</td><td>${x.dia}</td><td>${esc(x.tramos)}</td><td>${x.min ? fmtDur(x.min) : ''}</td><td>${esc(x.obs)}</td></tr>`).join('')}
+  </tbody></table>
+  <div class="sum"><b>Días con actividad:</b> ${r.diasTrab} · <b>Total trabajado:</b> ${fmtDur(r.total)} h · <b>Jornada ordinaria teórica</b> (${r.laborables} días laborables): ${fmtDur(r.esperado)} h · <b>Diferencia:</b> ${r.total - r.esperado >= 0 ? '+' : '−'}${fmtDur(Math.abs(r.total - r.esperado))} h</div>
+  <div class="sig"><div>Firma y sello de la empresa</div><div>Firma del trabajador/a</div></div>
+  <div class="foot">Generado el ${fmtFH(new Date())} por ${esc(actor)}. Registro inalterable mediante cadena SHA-256: ${v.ok ? `verificada (${v.count} asientos, huella ${v.head})` : `ROTA en el asiento nº ${v.brokenAt}`}. Los registros se conservan un mínimo de ${DB.config.retencionAnios} años a disposición de las personas trabajadoras, sus representantes y la Inspección de Trabajo y Seguridad Social.</div>
+  </section>`;
+}
+/* ---- Descargas: en la página publicada de Claude usa la capacidad "downloads"; abierto como archivo, un enlace normal ---- */
+let DL = null;
+(async () => { try { if (window.claude && window.claude.use) DL = await window.claude.use('downloads'); } catch (e) {} })();
+const enArtifact = () => !!(window.claude && window.claude.use);
+async function descargar(blob, filename) {
+  if (DL) {
+    try { await DL.save({ filename, data: blob }); return true; }
+    catch (e) { if (e && e.code !== 'declined') toast('No se pudo descargar: ' + (e.message || e.code)); return false; }
+  }
+  if (enArtifact()) { toast('Las descargas no están disponibles en esta vista. Abre el artefacto en claude.ai o el archivo HTML en el ordenador.'); return false; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); return true;
+}
+let autotableCargado = null;
+function cargarAutotable() {
+  if (!window.jspdf) return Promise.resolve(false);
+  if (window.jspdf.jsPDF.API.autoTable) return Promise.resolve(true);
+  return autotableCargado ||= new Promise(res => {
+    const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js';
+    sc.onload = () => res(!!window.jspdf.jsPDF.API.autoTable); sc.onerror = () => res(false); document.head.appendChild(sc);
+  });
+}
+const pdfTxt = s => String(s ?? '').replace(/[–—]/g, '-').replace(/≥/g, '>=').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/…/g, '...').replace(/[^\x00-\xFF]/g, '');
+function generarPDF(empIds, mes, actor) {
+  const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' }), E = DB.empresa, v = huella(), T = pdfTxt;
+  empIds.forEach((id, i) => {
+    if (i) doc.addPage();
+    const r = informeMensual(id, mes);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.text('Registro diario de jornada', 14, 16);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.text(T(`Art. 34.9 del Estatuto de los Trabajadores · Periodo: ${MESES[r.m-1]} de ${r.y}`), 14, 22);
+    doc.autoTable({ startY: 26, theme: 'grid', styles: { fontSize: 8.5, cellPadding: 1.5, textColor: 20 },
+      body: [[`Empresa: ${E.razon}`, `CIF: ${E.cif}`], [`Centro de trabajo: ${E.centro}`, `CCC: ${E.ccc}`], [`Trabajador/a: ${r.e.nombre}`, `NIF: ${r.e.nif}`], [`Puesto: ${r.e.puesto}`, `Jornada contratada: ${r.e.jornadaSemanal} h/semana`]].map(x => x.map(T)) });
+    doc.autoTable({ startY: doc.lastAutoTable.finalY + 4, theme: 'grid', head: [['Fecha', 'Día', 'Tramos (inicio-fin)', 'Horas', 'Observaciones']],
+      body: r.rows.map(x => [fmtFecha(keyToDate(x.fecha)), x.dia, x.tramos, x.min ? fmtDur(x.min) : '', x.obs].map(T)),
+      styles: { fontSize: 7.5, cellPadding: 1.2, textColor: 20 }, headStyles: { fillColor: [220, 227, 240], textColor: 20 },
+      columnStyles: { 0: { cellWidth: 20 }, 1: { cellWidth: 10 }, 2: { cellWidth: 52 }, 3: { cellWidth: 12 } },
+      didParseCell: d => { if (d.section === 'body' && r.rows[d.row.index].finde) d.cell.styles.fillColor = [244, 244, 244]; } });
+    let y = doc.lastAutoTable.finalY + 6; if (y > 238) { doc.addPage(); y = 20; }
+    const dif = r.total - r.esperado;
+    doc.setFontSize(9); doc.text(doc.splitTextToSize(T(`Días con actividad: ${r.diasTrab} · Total trabajado: ${fmtDur(r.total)} h · Jornada ordinaria teórica (${r.laborables} días laborables): ${fmtDur(r.esperado)} h · Diferencia: ${dif >= 0 ? '+' : '-'}${fmtDur(Math.abs(dif))} h`), 182), 14, y);
+    y += 26; doc.line(14, y, 90, y); doc.line(120, y, 196, y);
+    doc.text('Firma y sello de la empresa', 14, y + 4); doc.text('Firma del trabajador/a', 120, y + 4);
+    doc.setFontSize(7); doc.setTextColor(80);
+    doc.text(doc.splitTextToSize(T(`Generado el ${fmtFH(new Date())} por ${actor}. Registro inalterable mediante cadena SHA-256: ${v.ok ? `verificada (${v.count} asientos, huella ${v.head})` : `ROTA en el asiento n.º ${v.brokenAt}`}. Conservación mínima de ${DB.config.retencionAnios} años a disposición de las personas trabajadoras, sus representantes y la Inspección de Trabajo y Seguridad Social.`), 182), 14, y + 12);
+    doc.setTextColor(0);
+  });
+  return doc;
+}
+async function exportarPDF(empIds, mes, actor) {
+  const nombre = `registro_jornada_${mes}${empIds.length === 1 ? '_' + emp(empIds[0]).nif : ''}.pdf`;
+  if (await cargarAutotable()) {
+    if (await descargar(generarPDF(empIds, mes, actor).output('blob'), nombre)) { audit(actor, 'EXPORTACION_PDF', `${mes} · ${empIds.length} trabajador(es)`); saveDB(); }
+    return;
+  }
+  if (enArtifact()) return toast('No se pudo cargar el generador de PDF. Usa el Excel o abre el archivo HTML en el ordenador.');
+  // Sin conexión (archivo local): informe imprimible -> "Guardar como PDF"
+  $('#print-area').innerHTML = empIds.map(id => informeHTML(informeMensual(id, mes), actor)).join('');
+  audit(actor, 'EXPORTACION_PDF', `${mes} · ${empIds.length} trabajador(es) (impresión)`); saveDB();
+  setTimeout(() => window.print(), 60);
+}
+
+/* ---- Generador .xlsx mínimo (ZIP sin compresión) ---- */
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = b => { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+function zip(files) {
+  const enc = new TextEncoder(), parts = [], central = []; let off = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), data = typeof f.data === 'string' ? enc.encode(f.data) : f.data, crc = crc32(data);
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
+    lh.setUint16(10, 0, true); lh.setUint16(12, 0x21, true); lh.setUint32(14, crc, true); lh.setUint32(18, data.length, true);
+    lh.setUint32(22, data.length, true); lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+    parts.push(new Uint8Array(lh.buffer), name, data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+    ch.setUint16(10, 0, true); ch.setUint16(12, 0, true); ch.setUint16(14, 0x21, true); ch.setUint32(16, crc, true);
+    ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, name.length, true);
+    ch.setUint32(42, off, true);
+    central.push(new Uint8Array(ch.buffer), name);
+    off += 30 + name.length + data.length;
+  }
+  const cdSize = central.reduce((s, p) => s + p.length, 0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, off, true);
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+const xe = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+const colName = i => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+function xlsx(sheets) {
+  const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const sheetXml = sh => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="${NS}">${sh.cols ? `<cols>${sh.cols.map((w, i) => `<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols>` : ''}<sheetData>${
+    sh.rows.map((row, ri) => `<row r="${ri+1}">${row.map((c, ci) => {
+      if (c === null || c === undefined || c === '') return '';
+      const o = typeof c === 'object' ? c : { v: c }, ref = colName(ci) + (ri + 1), s = o.s ? ` s="${o.s}"` : '';
+      return typeof o.v === 'number' ? `<c r="${ref}"${s}><v>${o.v}</v></c>` : `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${xe(o.v)}</t></is></c>`;
+    }).join('')}</row>`).join('')}</sheetData></worksheet>`;
+  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="${NS}"><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="14"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDCE3F0"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  return zip([
+    { name: '[Content_Types].xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>` },
+    { name: '_rels/.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${RNS}/officeDocument" Target="xl/workbook.xml"/></Relationships>` },
+    { name: 'xl/workbook.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="${NS}" xmlns:r="${RNS}"><sheets>${sheets.map((s, i) => `<sheet name="${xe(s.name)}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets></workbook>` },
+    { name: 'xl/_rels/workbook.xml.rels', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i+1}" Type="${RNS}/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length+1}" Type="${RNS}/styles" Target="styles.xml"/></Relationships>` },
+    { name: 'xl/styles.xml', data: styles },
+    ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i+1}.xml`, data: sheetXml(s) }))
+  ]);
+}
+function exportarExcel(empIds, mes, actor) {
+  const E = DB.empresa, reps = empIds.map(id => informeMensual(id, mes)), v = huella(), H = s => ({ v: s, s: 2 });
+  const [y, m] = mes.split('-').map(Number);
+  const resumen = { name: 'Resumen', cols: [34, 14, 22, 12, 14, 14, 12, 12], rows: [
+    [{ v: `Registro de jornada · ${MESES[m-1]} ${y}`, s: 3 }],
+    [`${E.razon} · CIF ${E.cif} · CCC ${E.ccc} · ${E.centro}`],
+    [`Generado ${fmtFH(new Date())} por ${actor} · Cadena SHA-256 ${v.ok ? 'verificada · huella ' + v.head : 'ROTA en asiento ' + v.brokenAt}`],
+    [],
+    [H('Trabajador/a'), H('NIF'), H('Puesto'), H('Días'), H('Horas (h:mm)'), H('Horas (dec.)'), H('Incidencias'), H('Alertas')],
+    ...reps.map(r => [r.e.nombre, r.e.nif, r.e.puesto, r.diasTrab, fmtDur(r.total), +(r.total / 60).toFixed(2), r.inc, r.alertas])
+  ]};
+  const used = new Set(['Resumen']);
+  const hojas = reps.map(r => {
+    let name = r.e.nombre.replace(/[\\/?*[\]:]/g, '').slice(0, 28); while (used.has(name)) name = name.slice(0, 26) + '_' + used.size; used.add(name);
+    return { name, cols: [12, 6, 40, 10, 10, 70], rows: [
+      [{ v: r.e.nombre, s: 3 }], [`NIF ${r.e.nif} · ${r.e.puesto} · Jornada ${r.e.jornadaSemanal} h/semana`], [],
+      [H('Fecha'), H('Día'), H('Tramos (inicio–fin)'), H('Horas'), H('Decimal'), H('Observaciones')],
+      ...r.rows.map(x => [fmtFecha(keyToDate(x.fecha)), x.dia, x.tramos, x.min ? fmtDur(x.min) : '', x.min ? +(x.min / 60).toFixed(2) : '', x.obs]),
+      [], [{ v: 'Total', s: 1 }, '', '', { v: fmtDur(r.total), s: 1 }, { v: +(r.total / 60).toFixed(2), s: 1 }, `Jornada teórica: ${fmtDur(r.esperado)} h`]
+    ]};
+  });
+  descargar(xlsx([resumen, ...hojas]), `registro_jornada_${mes}${empIds.length === 1 ? '_' + emp(empIds[0]).nif : ''}.xlsx`).then(ok => {
+    if (ok) { audit(actor, 'EXPORTACION_EXCEL', `${mes} · ${empIds.length} trabajador(es)`); saveDB(); }
+  });
+}
+
+function exportarAsistencia() {
+  const A = DB.empleados.map(e => asistenciaMes(e.id, S.mes)).filter(a => a.e.activo || a.diasTrab), H = v => ({ v, s: 2 }), [y, m] = S.mes.split('-').map(Number);
+  const hojas = [
+    { name: 'Horas y asistencia', cols: [30, 12, 20, 12, 10, 12, 8, 8, 10, 8, 8, 8, 8], rows: [[{ v: `Horas y asistencia · ${MESES[m - 1]} ${y} (uso interno)`, s: 3 }], [DB.empresa.razon], [],
+      [H('Trabajador/a'), H('NIF'), H('Sección'), H('Horas'), H('Decimal'), H('Teóricas'), H('Días'), H('Faltas'), H('Justificadas'), H("+5'"), H("+10'"), H("+15'"), H("+20'")],
+      ...A.map(a => [a.e.nombre, a.e.nif, a.e.seccion, fmtDur(a.total), +(a.total / 60).toFixed(2), fmtDur(a.esperado), a.diasTrab, a.faltas, a.just, a.ret[5], a.ret[10], a.ret[15], a.ret[20]])] },
+    { name: 'Retrasos', cols: [12, 30, 20, 10, 10, 10, 10], rows: [[H('Fecha'), H('Trabajador/a'), H('Sección'), H('Turno'), H('Horario'), H('Fichó'), H('Minutos')],
+      ...A.flatMap(a => a.retrasos).sort((p, q) => p.fecha.localeCompare(q.fecha)).map(r => [fmtFecha(keyToDate(r.fecha)), r.e.nombre, r.e.seccion, r.turno, r.turno === 'mañana' ? r.e.hEntM : r.e.hEntT, fmtHora(r.ts), r.min])] },
+    { name: 'Ausencias', cols: [12, 30, 20, 22, 40], rows: [[H('Fecha'), H('Trabajador/a'), H('Sección'), H('Situación'), H('Observaciones')],
+      ...A.flatMap(a => a.dias.filter(x => x.estado === 'falta' || (x.estado === 'just' && x.lab)).map(x => [fmtFecha(keyToDate(x.fecha)), a.e.nombre, a.e.seccion, x.estado === 'falta' ? 'Falta sin justificar' : x.aus.tipo, x.aus ? x.aus.nota : '']))
+        .sort((p, q) => p[0].split('/').reverse().join('').localeCompare(q[0].split('/').reverse().join('')))] }
+  ];
+  descargar(xlsx(hojas), `horas_asistencia_${S.mes}.xlsx`).then(ok => { if (ok) { audit('Administración', 'EXPORTACION_ASISTENCIA', S.mes); saveDB(); } });
+}
+
+/* =========================================================================
+   NFC (Web NFC · Chrome para Android · requiere HTTPS)
+   ========================================================================= */
+async function activarNFC() {
+  if (!('NDEFReader' in window)) {
+    S.nfc = 'no disponible';
+    toast('Web NFC no está disponible aquí. Necesita Chrome en Android con la app abierta a pantalla completa desde una dirección https:// propia. En el ordenador usa el simulador.');
+    return render();
+  }
+  try {
+    const reader = new NDEFReader();
+    await reader.scan();
+    reader.onreading = ev => {
+      S.lastUid = { uid: ev.serialNumber || '(vacío)', t: new Date() };
+      if (S.nfcCapture) { const cb = S.nfcCapture; S.nfcCapture = null; return cb(ev.serialNumber); }
+      if (S.view === 'terminal') fichar(ev.serialNumber, 'NFC');
+    };
+    reader.onreadingerror = () => flash('error', 'No se pudo leer el llavero', 'Vuelva a acercarlo al lector');
+    S.nfc = 'activo';
+    try { await navigator.wakeLock?.request('screen'); } catch (e) {}
+  } catch (e) { S.nfc = 'error'; toast('No se pudo activar el lector NFC: ' + e.message + (window.top !== window ? ' (dentro de una vista previa el navegador bloquea el NFC)' : '')); }
+  render();
+}
+function feedback(tipo) {
+  try { navigator.vibrate?.(tipo === 'ENTRADA' ? 120 : [80, 60, 80]); } catch (e) {}
+  try {
+    const ctx = feedback.ctx ||= new (window.AudioContext || window.webkitAudioContext)();
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = tipo === 'ENTRADA' ? 880 : 660; g.gain.value = 0.08;
+    o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.15);
+  } catch (e) {}
+}
+
+/* =========================================================================
+   INTERFAZ
+   ========================================================================= */
+let flashTimer = null;
+function flash(type, title, name, sub) {
+  if (sub === undefined) { sub = name; name = ''; }
+  S.flash = { type, title, name, sub };
+  clearTimeout(flashTimer); flashTimer = setTimeout(() => { S.flash = null; if (S.view === 'terminal') render(); }, 3500);
+  if (S.view === 'terminal') render();
+}
+let toastTimer = null;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.style.display = 'none', 4500); }
+
+const NFC_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 8.3a5 5 0 0 1 0 7.4"/><path d="M9.5 5.8a9 9 0 0 1 0 12.4"/><path d="M13 3.3a13 13 0 0 1 0 17.4"/><circle cx="3" cy="12" r="1" fill="currentColor"/></svg>';
+
+function renderNav() {
+  const items = [['terminal', 'Terminal de fichaje'], ['trab', 'Mi registro'], ['admin', 'Administración'], ['insp', 'Inspección']];
+  const logged = S.auth.admin || S.auth.insp || S.auth.trab;
+  $('#nav').innerHTML = items.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-act="go" data-v="${k}">${l}</button>`).join('') +
+    (logged ? `<button data-act="logout" title="Cerrar las sesiones abiertas">Cerrar sesión</button>` : '');
+  const v = verifyChain(DB.ledger);
+  $('#status').innerHTML = `<span class="chip ${online() ? 'ok' : 'bad'}"><span class="dot"></span>${online() ? 'En línea' : 'Sin conexión'}</span>` +
+    (DB.queue.length ? `<span class="chip warn">${DB.queue.length} pendiente(s)</span>` : '') +
+    `<span class="chip ${v.ok ? 'ok' : 'bad'}" title="Cadena SHA-256 del registro">${v.ok ? 'Registro íntegro' : 'Registro alterado'}</span>`;
+}
+
+function render() {
+  renderNav();
+  const views = { terminal: vTerminal, trab: vTrabajador, admin: vAdmin, insp: vInspeccion };
+  $('#app').innerHTML = views[S.view]();
+  $('#modal-root').innerHTML = S.modal ? `<div class="modal-bg" data-act="closeModal"><div class="modal">${S.modal.html}</div></div>` : '';
+  tick();
+}
+
+function tick() {
+  const n = new Date();
+  const c = $('#tclock'); if (c) c.textContent = fmtHoraS(n);
+  const d = $('#tdate'); if (d) d.textContent = n.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+/* ---------- Terminal ---------- */
+function vTerminal() {
+  const f = S.flash;
+  const tap = f ? `<div class="tap ${f.type}">
+      ${f.type === 'in' || f.type === 'out' ? `<div class="ft">${f.type === 'in' ? 'Bienvenido' : 'Gracias por tu trabajo'}</div><div class="fn">${esc(f.name)}</div>` : `<div class="fn">${esc(f.title)}</div>`}
+      <div class="fs">${esc(f.sub)}</div></div>`
+    : `<div class="tap">${NFC_SVG}<div class="big">Acerque su llavero</div><small>El fichaje de entrada o salida se registra automáticamente</small></div>`;
+  const nfcChip = S.nfc === 'activo' ? '<span class="chip ok"><span class="dot"></span>Lector NFC activo</span>'
+    : `<span class="chip ${S.nfc === 'inactivo' ? 'warn' : 'bad'}"><span class="dot"></span>Lector NFC ${S.nfc}</span> <button class="btn s" data-act="nfc">Activar lector</button>`;
+  const act = DB.empleados.filter(e => e.activo);
+  return `<section class="terminal">
+    <div class="tclock" id="tclock"></div><div class="tdate" id="tdate"></div>
+    ${tap}
+    <div class="tstatus">${nfcChip}
+      <span class="chip ${online() ? 'ok' : 'bad'}"><span class="dot"></span>${online() ? 'Conectado' : 'Sin conexión · los fichajes se guardan en el terminal'}</span>
+      ${DB.queue.length ? `<span class="chip warn">${DB.queue.length} fichaje(s) pendientes de sincronizar</span>` : ''}
+      <span class="chip">${esc(DB.config.terminalId)}</span>
+      ${S.lastUid ? `<span class="chip" title="Diagnóstico: último código leído por el lector">Última lectura ${esc(fmtUid(S.lastUid.uid) || S.lastUid.uid)} · ${fmtHoraS(S.lastUid.t)}</span>` : ''}</div>
+  </section>
+  <details class="card demo" open><summary>Simulador de llaveros (solo para la demo en el ordenador)</summary>
+    <p class="muted small">Cada botón equivale a acercar el llavero de esa persona al lector. El estado indica si ahora mismo está dentro o fuera.</p>
+    <div class="row"><button class="btn ${S.simOffline ? 'd' : ''}" data-act="toggleNet">${S.simOffline ? 'Restablecer conexión' : 'Simular corte de red'}</button>
+      <button class="btn" data-act="simUnknown">Llavero desconocido</button></div>
+    ${SECCIONES.map(sec => { const l = act.filter(e => e.seccion === sec); return l.length ? `<h3 style="margin:14px 0 0;font-size:14px">${sec}</h3><div class="simgrid">${l.map(e => `<button data-act="simTap" data-uid="${e.uid}"><b>${esc(e.nombre)}</b><span>${esc(e.puesto)} · ${estaDentro(e.id) ? '🟢 dentro' : '⚪ fuera'}</span></button>`).join('')}</div>` : ''; }).join('')}
+  </details>`;
+}
+
+/* ---------- Trabajador ---------- */
+function vTrabajador() {
+  if (!S.auth.trab) return `<div class="card login"><h2>Consultar mi registro</h2>
+    <p class="muted small">Cada persona trabajadora puede consultar y descargar su registro de jornada en cualquier momento.</p>
+    <form data-form="loginTrab" class="grid"><label class="f">NIF<input name="nif" required autocomplete="off"></label>
+    <label class="f">PIN<input name="pin" type="password" required inputmode="numeric"></label><button class="btn p">Entrar</button></form>
+    <div class="hint">Demo: NIF de cualquier empleado (ver Administración → Empleados); el PIN son las 4 últimas cifras del NIF.</div></div>`;
+  const e = emp(S.auth.trab), r = informeMensual(e.id, S.mes);
+  return `<div class="card"><div class="row" style="justify-content:space-between">
+      <div><h2>${esc(e.nombre)}</h2><div class="muted">${esc(e.puesto)} · NIF ${esc(e.nif)} · ${estaDentro(e.id) ? '<span class="chip ok">Ahora: dentro</span>' : '<span class="chip">Ahora: fuera</span>'}</div></div>
+      <div class="row"><label class="f">Mes<input type="month" data-bind="mes" value="${S.mes}"></label>
+      <button class="btn" data-act="pdf" data-who="self">PDF</button><button class="btn" data-act="xls" data-who="self">Excel</button></div></div></div>
+    ${resumenKPIs(r)}
+    <div class="card">${tablaMes(r)}</div>`;
+}
+function resumenKPIs(r) {
+  const dif = r.total - r.esperado;
+  return `<div class="grid g4" style="margin-bottom:16px">
+    <div class="kpi"><div class="l">Días con actividad</div><div class="v">${r.diasTrab}</div></div>
+    <div class="kpi"><div class="l">Horas trabajadas</div><div class="v">${fmtDur(r.total)}</div></div>
+    <div class="kpi"><div class="l">Jornada teórica</div><div class="v">${fmtDur(r.esperado)}</div></div>
+    <div class="kpi ${dif > 0 ? 'warn' : ''}"><div class="l">Diferencia</div><div class="v">${dif >= 0 ? '+' : '−'}${fmtDur(Math.abs(dif))}</div></div>
+    <div class="kpi ${r.inc ? 'bad' : 'ok'}"><div class="l">Incidencias</div><div class="v">${r.inc}</div></div></div>`;
+}
+function tablaMes(r) {
+  return `<div class="tw"><table class="t"><thead><tr><th>Fecha</th><th>Día</th><th>Tramos</th><th>Horas</th><th>Observaciones</th></tr></thead><tbody>
+    ${r.rows.filter(x => x.tramos || !x.finde).map(x => `<tr><td>${fmtFecha(keyToDate(x.fecha))}</td><td>${x.dia}</td><td>${esc(x.tramos) || '<span class="muted">—</span>'}</td><td>${x.min ? fmtDur(x.min) : ''}</td><td class="small">${esc(x.obs)}</td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+/* ---------- Inspección ---------- */
+function vInspeccion() {
+  if (!S.auth.insp) return `<div class="card login"><h2>Acceso de Inspección y representantes</h2>
+    <p class="muted small">Acceso telemático de solo lectura al registro de jornada para la Inspección de Trabajo y Seguridad Social y la representación legal de las personas trabajadoras. Todos los accesos quedan registrados.</p>
+    <form data-form="loginInsp" class="grid"><label class="f">Identificación (nombre y n.º de acreditación)<input name="quien" required></label>
+    <label class="f">Código de acceso<input name="codigo" type="password" required></label><button class="btn p">Acceder</button></form>
+    <div class="hint">Demo: código <b>${esc(DB.config.codigoInspeccion)}</b> (se cambia en Administración → Empresa).</div></div>`;
+  const v = verifyChain(DB.ledger), E = DB.empresa;
+  const ids = S.inspEmp ? [S.inspEmp] : DB.empleados.map(e => e.id);
+  const reps = ids.map(id => informeMensual(id, S.mes)).filter(r => r.e.activo || r.diasTrab);
+  const [y, m] = S.mes.split('-').map(Number);
+  const raw = DB.ledger.filter(r => { const d = new Date(r.ts); return d.getFullYear() === y && d.getMonth() + 1 === m && (!S.inspEmp || r.empleadoId === S.inspEmp); });
+  return `<div class="banner info">Acceso de solo lectura · ${esc(S.auth.insp)} · Sesión registrada en el log de auditoría</div>
+    ${bannerIntegridad(v)}
+    <div class="card"><div class="row" style="justify-content:space-between">
+      <div><h2>${esc(E.razon)}</h2><div class="muted small">CIF ${esc(E.cif)} · CCC ${esc(E.ccc)} · ${esc(E.centro)}</div></div>
+      <div class="row"><label class="f">Mes<input type="month" data-bind="mes" value="${S.mes}"></label>
+      <label class="f">Trabajador/a<select data-bind="inspEmp"><option value="">Toda la plantilla</option>${DB.empleados.map(e => `<option value="${e.id}" ${S.inspEmp === e.id ? 'selected' : ''}>${esc(e.nombre)}</option>`).join('')}</select></label>
+      <button class="btn" data-act="pdf" data-who="insp">PDF</button><button class="btn" data-act="xls" data-who="insp">Excel</button></div></div></div>
+    <div class="card"><h3>Resumen de ${MESES[m-1]} ${y}</h3><div class="tw"><table class="t"><thead><tr><th>Trabajador/a</th><th>NIF</th><th>Días</th><th>Horas</th><th>Incidencias</th><th>Alertas</th><th></th></tr></thead><tbody>
+    ${reps.map(r => `<tr><td>${esc(r.e.nombre)}${r.e.activo ? '' : ' <span class="tag">baja</span>'}</td><td>${esc(r.e.nif)}</td><td>${r.diasTrab}</td><td>${fmtDur(r.total)}</td><td>${r.inc ? `<span class="tag an">${r.inc}</span>` : '0'}</td><td>${r.alertas ? `<span class="tag man">${r.alertas}</span>` : '0'}</td>
+      <td><button class="btn s" data-act="inspDet" data-id="${r.e.id}">${S.inspDet === r.e.id ? 'Ocultar' : 'Detalle'}</button></td></tr>
+      ${S.inspDet === r.e.id ? `<tr><td colspan="7">${tablaMes(r)}</td></tr>` : ''}`).join('')}
+    </tbody></table></div></div>
+    <details class="card"><summary><b>Registro original del mes (${raw.length} asientos, incluidas correcciones y anulaciones)</b></summary>
+      <div style="margin-top:12px">${tablaLedger(raw, false)}</div></details>`;
+}
+function bannerIntegridad(v) {
+  return v.ok ? `<div class="banner ok">✓ Registro íntegro: ${v.count} asientos encadenados con SHA-256 sin alteraciones · huella <span class="mono">${v.head.slice(0, 24)}…</span></div>`
+    : `<div class="banner bad">✗ ALERTA: la cadena de integridad está rota en el asiento nº ${v.brokenAt}. El registro ha sido modificado fuera de la aplicación.</div>`;
+}
+function tablaLedger(list, acciones) {
+  const an = anuladas();
+  return `<div class="tw"><table class="t"><thead><tr><th>N.º</th><th>Fecha y hora</th><th>Trabajador/a</th><th>Tipo</th><th>Origen</th><th>Motivo / detalle</th><th>Registrado</th><th>Hash</th>${acciones ? '<th></th>' : ''}</tr></thead><tbody>
+  ${list.slice().reverse().map(r => {
+    const e = emp(r.empleadoId), isAn = an.has(r.seq);
+    const tipo = r.tipo === 'ENTRADA' ? '<span class="tag in">ENTRADA</span>' : r.tipo === 'SALIDA' ? '<span class="tag out">SALIDA</span>' : `<span class="tag an">ANULA n.º ${r.ref}</span>`;
+    const flags = (r.origen === 'MANUAL' ? '<span class="tag man">manual</span>' : '') + (r.offline ? '<span class="tag off">offline</span>' : '') + (isAn ? '<span class="tag an">anulado</span>' : '');
+    return `<tr class="${isAn ? 'anul' : ''}"><td class="keep">${r.seq}</td><td>${fmtFH(r.ts)}</td><td>${esc(e ? e.nombre : '?')}</td><td class="keep">${tipo} ${flags}</td><td>${esc(r.origen)}${r.uid ? `<div class="mono muted">${fmtUid(r.uid)}</div>` : ''}</td>
+      <td class="small">${esc(r.motivo || '')}${r.autor ? `<div class="muted">por ${esc(r.autor)}</div>` : ''}</td>
+      <td class="small">${fmtFH(r.registradoEn)}${r.sincronizadoEn ? `<div class="muted">sinc. ${fmtFH(r.sincronizadoEn)}</div>` : ''}</td><td class="mono muted keep" title="${r.hash}">${r.hash.slice(0, 10)}…</td>
+      ${acciones ? `<td class="keep">${(r.tipo === 'ENTRADA' || r.tipo === 'SALIDA') && !isAn ? `<button class="btn s" data-act="corregir" data-seq="${r.seq}">Corregir</button> <button class="btn s d" data-act="anular" data-seq="${r.seq}">Anular</button>` : ''}</td>` : ''}</tr>`;
+  }).join('') || `<tr><td colspan="9" class="muted">Sin registros en el periodo.</td></tr>`}
+  </tbody></table></div>`;
+}
+
+/* ---------- Administración ---------- */
+function vAdmin() {
+  if (!S.auth.admin) return `<div class="card login"><h2>Administración</h2>
+    <form data-form="loginAdmin" class="grid"><label class="f">Usuario<input name="usuario" value="Administración" required></label>
+    <label class="f">PIN de administración<input name="pin" type="password" required inputmode="numeric" autofocus></label><button class="btn p">Entrar</button></form>
+    <div class="hint">Demo: PIN <b>1234</b>.</div></div>`;
+  const nAv = avisosHoy().length;
+  const tabs = [['panel', `Panel${nAv ? ` <span class="badge">${nAv}</span>` : ''}`], ['asistencia', 'Horas y asistencia'], ['fichajes', 'Fichajes y correcciones'], ['empleados', 'Empleados y llaveros'], ['informes', 'Informes'], ['auditoria', 'Integridad y auditoría'], ['empresa', 'Empresa y ajustes']];
+  const body = { panel: aPanel, asistencia: aAsistencia, fichajes: aFichajes, empleados: aEmpleados, informes: aInformes, auditoria: aAuditoria, empresa: aEmpresa }[S.adminTab]();
+  return `<div class="tabs">${tabs.map(([k, l]) => `<button class="${S.adminTab === k ? 'on' : ''}" data-act="tab" data-t="${k}">${l}</button>`).join('')}</div>${body}`;
+}
+
+function incidenciasPendientes(dias = 35) {
+  const lim = dayKey(Date.now() - dias * 864e5), out = [];
+  for (const e of DB.empleados) {
+    const js = calcularJornadas(e.id);
+    for (const k of Object.keys(js).sort()) if (k >= lim) {
+      const d = js[k];
+      d.tramos.forEach(t => { if (!t.enCurso && (!t.in || !t.out)) out.push({ e, fecha: k, falta: t.in ? 'SALIDA' : 'ENTRADA', ref: t.in || t.out }); });
+      d.alertas.forEach(a => out.push({ e, fecha: k, alerta: a }));
+    }
+  }
+  return out.sort((a, b) => b.fecha.localeCompare(a.fecha));
+}
+
+function aPanel() {
+  const hoy = dayKey(new Date()), presentes = DB.empleados.filter(e => e.activo && estaDentro(e.id));
+  const fichHoy = DB.ledger.filter(r => (r.tipo === 'ENTRADA' || r.tipo === 'SALIDA') && dayKey(r.ts) === hoy).length + DB.queue.length;
+  const av = avisosHoy();
+  const pend = incidenciasPendientes(), faltas = pend.filter(p => p.falta), alertas = pend.filter(p => p.alerta);
+  // KPI del TFG: % de fichajes correctos (> 95 %) en el mes en curso
+  const desde30 = dayKey(Date.now() - 30 * 864e5); let tot = 0, ok = 0;
+  for (const e of DB.empleados) for (const d of Object.values(calcularJornadas(e.id))) if (d.fecha >= desde30) for (const t of d.tramos) {
+    if (t.enCurso) continue; tot++; if (t.in && t.out && t.in.origen !== 'MANUAL' && t.out.origen !== 'MANUAL') ok++;
+  }
+  const pct = tot ? ok / tot * 100 : 100;
+  const v = verifyChain(DB.ledger), first = DB.ledger.length ? DB.ledger.slice().sort(byTs)[0].ts : null;
+  return `${bannerIntegridad(v)}
+  <div class="grid g4" style="margin-bottom:16px">
+    <div class="kpi"><div class="l">Presentes ahora</div><div class="v">${presentes.length}</div></div>
+    <div class="kpi ${av.length ? 'warn' : 'ok'}"><div class="l">Avisos de puntualidad hoy</div><div class="v">${av.length}</div></div>
+    <div class="kpi ${faltas.length ? 'bad' : 'ok'}"><div class="l">Olvidos pendientes</div><div class="v">${faltas.length}</div></div>
+    <div class="kpi ${alertas.length ? 'warn' : 'ok'}"><div class="l">Alertas normativas</div><div class="v">${alertas.length}</div></div>
+    <div class="kpi ${pct >= 95 ? 'ok' : 'warn'}" title="KPI de seguimiento del TFG: objetivo > 95 %"><div class="l">Fichajes correctos (30 días)</div><div class="v">${pct.toFixed(1)} %</div></div>
+  </div>
+  <div class="card"><div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">Avisos de puntualidad de hoy <span class="muted small" style="font-weight:400">· uso interno, no aparecen en los informes legales</span></h3>
+    <span class="row" style="gap:4px"><span class="lv lv5">+5'</span><span class="lv lv10">+10'</span><span class="lv lv15">+15'</span><span class="lv lv20">+20'</span></span></div>
+    ${av.length ? `<div class="tw" style="margin-top:10px"><table class="t"><thead><tr><th>Retraso</th><th>Trabajador/a</th><th>Sección</th><th>Turno</th><th>Horario</th><th>Situación</th></tr></thead><tbody>${av.map(a => `<tr><td>${lvChip(a.min)}</td><td>${esc(a.e.nombre)}</td><td class="muted">${esc(a.e.seccion)}</td><td>${a.turno}</td><td>${a.turno === 'mañana' ? a.e.hEntM : a.e.hEntT}</td>
+      <td>${a.pendiente ? `<span class="tag an">${a.turno === 'mañana' ? 'Aún sin fichar' : 'No ha vuelto'}</span>` : `Fichó a las ${fmtHora(a.ts)}`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:10px 0 0">Todo el mundo ha fichado a su hora.</p>'}</div>
+  ${presenciaSecciones(av)}
+  <div class="grid g2">
+    <div class="card"><h3>Olvidos de fichaje (últimos 35 días)</h3>${faltas.length ? `<table class="t"><tbody>${faltas.map(p => `<tr><td>${fmtFecha(keyToDate(p.fecha))}</td><td>${esc(p.e.nombre)}</td><td><span class="tag an">Falta ${p.falta.toLowerCase()}</span></td><td><button class="btn s" data-act="fixFalta" data-emp="${p.e.id}" data-fecha="${p.fecha}" data-tipo="${p.falta}">Subsanar</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted">Sin olvidos pendientes.</p>'}</div>
+  </div>
+  <div class="card"><h3>Alertas de jornada y descansos (Estatuto de los Trabajadores)</h3>
+    <p class="muted small">Avisos orientativos según los límites generales del ET; revisa el convenio colectivo de aplicación (límites configurables en Empresa y ajustes).</p>
+    ${alertas.length ? `<div class="tw"><table class="t"><tbody>${alertas.map(p => `<tr><td>${fmtFecha(keyToDate(p.fecha))}</td><td>${esc(p.e.nombre)}</td><td>${esc(p.alerta)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Sin alertas.</p>'}</div>
+  <div class="card small muted">Conservación: el registro más antiguo es del ${first ? fmtFecha(first) : '—'}. Ningún asiento se elimina; se mantendrán como mínimo hasta ${first ? fmtFecha(new Date(new Date(first).setFullYear(new Date(first).getFullYear() + DB.config.retencionAnios))) : '—'} (${DB.config.retencionAnios} años).</div>`;
+}
+
+function presenciaSecciones(av = []) {
+  const act = DB.empleados.filter(e => e.activo), hoyK = dayKey(new Date());
+  return `<h3 style="margin:4px 0 10px">Quién está y quién no</h3><div class="grid secs" style="margin-bottom:16px">${SECCIONES.map(sec => {
+    const l = act.filter(e => e.seccion === sec), dentro = l.filter(e => estaDentro(e.id)), fuera = l.filter(e => !estaDentro(e.id));
+    return `<div class="card sec" style="margin:0"><div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px"><h3 style="margin:0">${sec}</h3><span class="chip ${dentro.length ? 'ok' : ''}">${dentro.length} / ${l.length}</span></div>
+      ${l.length ? `<ul class="pres">${dentro.map(e => `<li><span class="dot in"></span><span>${esc(e.nombre)}<small>${esc(e.puesto)}</small></span><em>desde ${fmtHora(ultimoMarcaje(e.id).ts)}</em></li>`).join('')}
+      ${fuera.map(e => { const l2 = ultimoMarcaje(e.id); return `<li class="out"><span class="dot"></span><span>${esc(e.nombre)}<small>${esc(e.puesto)}</small></span><em>${(() => { const p = av.find(a => a.e.id === e.id && a.pendiente), au = ausenciaDe(e.id, hoyK);
+        return au ? esc(au.tipo) : p ? `<span class="lv lv${nivelRetraso(p.min)}">${p.turno === 'mañana' ? 'sin fichar' : 'no ha vuelto'} +${p.min}'</span>` : l2 && l2.tipo === 'SALIDA' && dayKey(l2.ts) === hoyK ? 'salió ' + fmtHora(l2.ts) : 'fuera'; })()}</em></li>`; }).join('')}</ul>` : '<p class="muted small">Sin personal asignado.</p>'}</div>`;
+  }).join('')}</div>`;
+}
+
+function aAsistencia() {
+  const lista = DB.empleados.filter(e => !S.asisSec || e.seccion === S.asisSec), A = lista.map(e => asistenciaMes(e.id, S.mes)).filter(a => a.e.activo || a.diasTrab);
+  const [y, m] = S.mes.split('-').map(Number), tot = A.reduce((s, a) => s + a.total, 0), esp = A.reduce((s, a) => s + a.esperado, 0);
+  const ret = { 5: 0, 10: 0, 15: 0, 20: 0 }; A.forEach(a => Object.keys(ret).forEach(k => ret[k] += a.ret[k]));
+  const nivel = +S.asisNivel, retList = A.flatMap(a => a.retrasos).filter(r => r.min > nivel).sort((a, b) => b.fecha.localeCompare(a.fecha) || b.min - a.min);
+  const maxPct = Math.max(100, ...A.map(a => a.esperado ? a.total / a.esperado * 100 : 0));
+  return `<div class="card"><div class="row" style="justify-content:space-between">
+    <div><h3>Horas y asistencia · ${MESES[m - 1]} ${y}</h3><p class="muted small" style="margin:0">Panel interno de gestión. Pulsa en un trabajador para ver su calendario y justificar ausencias.</p></div>
+    <div class="row"><label class="f">Mes<input type="month" data-bind="mes" value="${S.mes}"></label>
+      <label class="f">Sección<select data-bind="asisSec"><option value="">Todas</option>${SECCIONES.map(x => `<option ${S.asisSec === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+      <button class="btn" data-act="justificar">Registrar ausencia</button><button class="btn p" data-act="xlsAsis">Excel</button></div></div></div>
+  <div class="grid g4" style="margin-bottom:16px">
+    <div class="kpi"><div class="l">Horas trabajadas</div><div class="v">${fmtDur(tot)}</div><div class="muted small">de ${fmtDur(esp)} teóricas</div></div>
+    <div class="kpi ${A.reduce((s, a) => s + a.faltas, 0) ? 'bad' : 'ok'}"><div class="l">Faltas sin justificar</div><div class="v">${A.reduce((s, a) => s + a.faltas, 0)}</div></div>
+    <div class="kpi"><div class="l">Ausencias justificadas</div><div class="v">${A.reduce((s, a) => s + a.just, 0)}</div></div>
+    <div class="kpi ${ret[15] + ret[20] ? 'warn' : ''}"><div class="l">Retrasos</div><div class="v">${ret[5] + ret[10] + ret[15] + ret[20]}</div>
+      <div class="row" style="gap:4px;margin-top:4px">${[5, 10, 15, 20].map(n => `<span class="lv lv${n}">+${n}': ${ret[n]}</span>`).join('')}</div></div>
+  </div>
+  <div class="card"><div class="tw" style="max-height:none"><table class="t asis"><thead><tr><th>Trabajador/a</th><th style="width:30%">Horas trabajadas / teóricas</th><th>Días</th><th>Faltas</th><th>Justif.</th><th>Retrasos</th><th></th></tr></thead><tbody>
+  ${SECCIONES.map(sec => { const g = A.filter(a => a.e.seccion === sec); return g.length ? `<tr class="grp"><td colspan="7">${sec}</td></tr>` + g.map(a => {
+    const pct = a.esperado ? a.total / a.esperado * 100 : 0, abierto = S.asisEmp === a.e.id;
+    return `<tr class="click ${abierto ? 'sel' : ''}" data-act="verAsis" data-id="${a.e.id}"><td><b>${esc(a.e.nombre)}</b><div class="muted small">${esc(a.e.puesto)}${a.e.activo ? '' : ' · baja'}</div></td>
+      <td><div class="bar"><span class="${pct > 105 ? 'over' : pct < 90 ? 'under' : ''}" style="width:${(pct / maxPct * 100).toFixed(1)}%"></span></div><div class="small"><b>${fmtDur(a.total)}</b> <span class="muted">/ ${fmtDur(a.esperado)} h · ${pct.toFixed(0)} %</span></div></td>
+      <td>${a.diasTrab}</td><td>${a.faltas ? `<span class="tag an">${a.faltas}</span>` : '<span class="muted">0</span>'}</td><td>${a.just || '<span class="muted">0</span>'}</td>
+      <td>${a.nRet ? [5, 10, 15, 20].filter(n => a.ret[n]).map(n => `<span class="lv lv${n}">+${n}' ×${a.ret[n]}</span>`).join(' ') : '<span class="muted">—</span>'}</td>
+      <td><span class="btn s">${abierto ? 'Cerrar' : 'Calendario'}</span></td></tr>${abierto ? `<tr class="det"><td colspan="7">${calendario(a)}</td></tr>` : ''}`;
+  }).join('') : ''; }).join('')}
+  </tbody></table></div></div>
+  <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h3 style="margin:0">Retrasos del mes (${retList.length})</h3>
+    <label class="f">Mostrar<select data-bind="asisNivel">${[5, 10, 15, 20].map(n => `<option value="${n}" ${nivel === n ? 'selected' : ''}>más de ${n} min</option>`).join('')}</select></label></div>
+    <div class="tw"><table class="t"><thead><tr><th>Fecha</th><th>Trabajador/a</th><th>Sección</th><th>Turno</th><th>Horario</th><th>Fichó</th><th>Retraso</th></tr></thead><tbody>
+    ${retList.map(r => `<tr><td>${fmtFecha(keyToDate(r.fecha))} <span class="muted">${DIAS[keyToDate(r.fecha).getDay()]}</span></td><td>${esc(r.e.nombre)}</td><td class="muted">${esc(r.e.seccion)}</td><td>${r.turno}</td><td>${r.turno === 'mañana' ? r.e.hEntM : r.e.hEntT}</td><td>${fmtHora(r.ts)}</td><td>${lvChip(r.min)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Sin retrasos en este nivel.</td></tr>'}
+    </tbody></table></div></div>`;
+}
+function calendario(a) {
+  const hoy = dayKey(new Date()), off = (a.dias[0].dow + 6) % 7;
+  const txt = { falta: 'Falta', pend: 'Hoy · sin fichar', fest: 'Festivo', fut: '', finde: '', fuera: 'Fuera de registro' };
+  return `<div class="calwrap"><div class="row small" style="gap:12px;margin-bottom:8px;justify-content:space-between"><b>${esc(a.e.nombre)} · horario ${a.e.hEntM || '—'} / ${a.e.hEntT || '—'}</b>
+    <span class="row small" style="gap:10px"><span><i class="sw trab"></i>Trabajado</span><span><i class="sw falta"></i>Falta</span><span><i class="sw just"></i>Justificada</span><span><i class="sw finde"></i>Festivo / fin de semana</span></span></div>
+  <div class="cal">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map(d => `<div class="h">${d}</div>`).join('')}${'<div></div>'.repeat(off)}
+  ${a.dias.map(x => `<div class="d ${x.estado}${x.fecha === hoy ? ' hoy' : ''}"><b>${x.d}</b>
+    ${x.estado === 'trab' ? `<div class="hh">${fmtDur(x.min)} h</div>${x.m ? lvChip(x.m.min, 'M ') : ''}${x.t ? lvChip(x.t.min, 'T ') : ''}${x.sinManana ? '<span class="tag">solo tarde</span>' : ''}${x.inc ? '<span class="tag an">olvido</span>' : ''}`
+      : x.estado === 'just' ? `<div class="small">${esc(x.aus.tipo)}</div><button class="x" data-act="quitarAus" data-id="${x.aus.id}" title="Quitar justificación">×</button>`
+      : `<div class="small">${txt[x.estado]}</div>${x.estado === 'falta' ? `<button class="btn s" data-act="justificar" data-emp="${a.e.id}" data-fecha="${x.fecha}">Justificar</button>` : ''}`}</div>`).join('')}
+  </div></div>`;
+}
+
+function aFichajes() {
+  const f = S.ff;
+  let list = DB.ledger.filter(r => (!f.emp || r.empleadoId === f.emp) && (!f.desde || dayKey(r.ts) >= f.desde) && (!f.hasta || dayKey(r.ts) <= f.hasta));
+  const pf = S.prefill || {};
+  return `<div class="card"><h3>Añadir fichaje olvidado</h3>
+    <p class="muted small">Las correcciones nunca modifican el registro original: se añade un asiento nuevo identificado como manual, con su motivo y autor.</p>
+    <form data-form="manual" class="row">
+      <label class="f">Trabajador/a<select name="emp" required>${optsEmp(pf.emp)}</select></label>
+      <label class="f">Fecha<input type="date" name="fecha" required value="${pf.fecha || dayKey(new Date())}"></label>
+      <label class="f">Hora<input type="time" name="hora" required value="${pf.hora || ''}"></label>
+      <label class="f">Tipo<select name="tipo"><option ${pf.tipo === 'ENTRADA' ? 'selected' : ''}>ENTRADA</option><option ${pf.tipo === 'SALIDA' ? 'selected' : ''}>SALIDA</option></select></label>
+      <label class="f" style="flex:1;min-width:220px">Motivo<input name="motivo" required minlength="5" placeholder="p. ej. olvidó fichar la salida; confirmado con el jefe de taller"></label>
+      <button class="btn p">Registrar</button></form></div>
+  <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:12px"><h3 style="margin:0">Registro (${list.length} asientos)</h3>
+    <div class="row"><label class="f">Trabajador/a<select data-bind="ff.emp"><option value="">Todos</option>${optsEmp(f.emp, true)}</select></label>
+    <label class="f">Desde<input type="date" data-bind="ff.desde" value="${f.desde}"></label><label class="f">Hasta<input type="date" data-bind="ff.hasta" value="${f.hasta}"></label></div></div>
+    ${tablaLedger(list.slice(-400), true)}${list.length > 400 ? '<p class="muted small">Se muestran los 400 asientos más recientes; filtra por fechas para ver más.</p>' : ''}</div>`;
+}
+const optsEmp = (sel, noBlank) => (noBlank ? '' : '<option value="">— Selecciona —</option>') + DB.empleados.map(e => `<option value="${e.id}" ${sel === e.id ? 'selected' : ''}>${esc(e.nombre)}${e.activo ? '' : ' (baja)'}</option>`).join('');
+
+function aEmpleados() {
+  const ed = S.editEmp ? (S.editEmp === 'new' ? { id: '', nombre: '', nif: '', puesto: '', seccion: SECCIONES[0], hEntM: '08:00', hEntT: '15:00', jornadaSemanal: 40, uid: '', pin: '', activo: true } : emp(S.editEmp)) : null;
+  return `${ed ? `<div class="card"><h3>${ed.id ? 'Editar empleado' : 'Alta de empleado'}</h3>
+    <form data-form="empleado" class="grid g4">
+      <label class="f">Nombre y apellidos<input name="nombre" required value="${esc(ed.nombre)}"></label>
+      <label class="f">NIF<input name="nif" required value="${esc(ed.nif)}"></label>
+      <label class="f">Puesto<input name="puesto" required value="${esc(ed.puesto)}"></label>
+      <label class="f">Sección<select name="seccion">${SECCIONES.map(x => `<option ${ed.seccion === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+      <label class="f">Entrada de mañana<input name="hEntM" type="time" value="${esc(ed.hEntM || '')}"></label>
+      <label class="f">Entrada de tarde (vacío si jornada continua)<input name="hEntT" type="time" value="${esc(ed.hEntT || '')}"></label>
+      <label class="f">Jornada semanal (h)<input name="jornadaSemanal" type="number" min="1" max="40" step="0.5" required value="${ed.jornadaSemanal}"></label>
+      <label class="f">UID del llavero NFC<input name="uid" id="uidInput" value="${esc(fmtUid(ed.uid))}" placeholder="04:A1:B2:…"></label>
+      <label class="f">PIN de consulta<input name="pin" required value="${esc(ed.pin)}" inputmode="numeric"></label>
+      <div class="row" style="grid-column:1/-1"><button type="button" class="btn" data-act="leerLlavero">Leer llavero con NFC</button><button type="button" class="btn" data-act="genUid">Generar UID de prueba</button>
+        <span style="flex:1"></span><button type="button" class="btn" data-act="cancelEmp">Cancelar</button><button class="btn p">Guardar</button></div>
+    </form></div>` : ''}
+  <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h3 style="margin:0">Plantilla (${DB.empleados.filter(e => e.activo).length} activos)</h3><button class="btn p" data-act="newEmp">Alta de empleado</button></div>
+  <p class="muted small">Los empleados no se eliminan: se dan de baja para conservar su registro durante ${DB.config.retencionAnios} años.</p>
+  <div class="tw"><table class="t"><thead><tr><th>Nombre</th><th>NIF</th><th>Puesto</th><th>Sección</th><th>Horario</th><th>Jornada</th><th>Llavero</th><th>Estado</th><th></th></tr></thead><tbody>
+  ${DB.empleados.map(e => `<tr><td>${esc(e.nombre)}</td><td>${esc(e.nif)}</td><td>${esc(e.puesto)}</td><td>${esc(e.seccion)}</td><td>${e.hEntM || '—'} / ${e.hEntT || '—'}</td><td>${e.jornadaSemanal} h</td><td class="mono">${e.uid ? fmtUid(e.uid) : '<span class="tag an">sin llavero</span>'}</td>
+    <td>${e.activo ? (estaDentro(e.id) ? '<span class="chip ok">dentro</span>' : '<span class="chip">fuera</span>') : `<span class="tag">baja ${e.baja ? fmtFecha(e.baja) : ''}</span>`}</td>
+    <td><button class="btn s" data-act="editEmp" data-id="${e.id}">Editar</button> ${e.activo ? `<button class="btn s d" data-act="bajaEmp" data-id="${e.id}">Baja</button>` : `<button class="btn s" data-act="altaEmp" data-id="${e.id}">Reactivar</button>`}</td></tr>`).join('')}
+  </tbody></table></div></div>`;
+}
+
+function aInformes() {
+  const ids = S.repEmp ? [S.repEmp] : DB.empleados.map(e => e.id), reps = ids.map(id => informeMensual(id, S.mes));
+  return `<div class="card"><div class="row" style="justify-content:space-between">
+    <div><h3>Informe mensual de registro de jornada</h3><p class="muted small" style="margin:0">PDF (con espacio para firmas) y Excel, listos para entregar a la plantilla o a la Inspección de Trabajo.</p></div>
+    <div class="row"><label class="f">Mes<input type="month" data-bind="mes" value="${S.mes}"></label>
+    <label class="f">Trabajador/a<select data-bind="repEmp"><option value="">Toda la plantilla</option>${optsEmp(S.repEmp, true)}</select></label>
+    <button class="btn p" data-act="pdf" data-who="admin">Descargar PDF</button><button class="btn p" data-act="xls" data-who="admin">Descargar Excel</button></div></div></div>
+  ${reps.length === 1 ? resumenKPIs(reps[0]) + `<div class="card">${tablaMes(reps[0])}</div>` :
+   `<div class="card"><div class="tw"><table class="t"><thead><tr><th>Trabajador/a</th><th>Días</th><th>Horas</th><th>Teórico</th><th>Diferencia</th><th>Incidencias</th><th>Alertas</th></tr></thead><tbody>
+   ${reps.map(r => `<tr><td>${esc(r.e.nombre)}</td><td>${r.diasTrab}</td><td>${fmtDur(r.total)}</td><td>${fmtDur(r.esperado)}</td><td>${r.total - r.esperado >= 0 ? '+' : '−'}${fmtDur(Math.abs(r.total - r.esperado))}</td><td>${r.inc}</td><td>${r.alertas}</td></tr>`).join('')}
+   </tbody></table></div></div>`}`;
+}
+
+function aAuditoria() {
+  const v = verifyChain(DB.ledger), va = verifyChain(DB.audit);
+  return `${bannerIntegridad(v)}
+  <div class="grid g2">
+    <div class="card"><h3>¿Cómo se garantiza la inalterabilidad?</h3><p class="small">Cada fichaje se guarda como un asiento numerado que incluye el <i>hash</i> SHA-256 del asiento anterior. Si alguien cambia una hora, borra o inserta un asiento fuera de la aplicación, la cadena deja de cuadrar y el sistema lo detecta. Las correcciones legítimas (olvidos, lecturas accidentales) se hacen con asientos nuevos de tipo <i>manual</i> o <i>anulación</i>, con motivo y autor, por lo que el registro original siempre es visible.</p>
+      <div class="row"><button class="btn" data-act="verificar">Verificar ahora</button></div></div>
+    <div class="card"><h3>Estado</h3><table class="t"><tbody>
+      <tr><td>Registro de jornada</td><td>${v.count} asientos</td><td>${v.ok ? '<span class="chip ok">íntegro</span>' : `<span class="chip bad">roto en n.º ${v.brokenAt}</span>`}</td></tr>
+      <tr><td>Log de auditoría</td><td>${va.count} eventos</td><td>${va.ok ? '<span class="chip ok">íntegro</span>' : `<span class="chip bad">roto en n.º ${va.brokenAt}</span>`}</td></tr>
+      <tr><td>Huella actual</td><td colspan="2" class="mono" style="word-break:break-all">${v.ok ? v.head : '—'}</td></tr></tbody></table></div>
+  </div>
+  <div class="card"><h3>Herramientas de la demo</h3><div class="row">
+    <button class="btn" data-act="backup">Exportar copia de seguridad (JSON)</button>
+    <label class="btn">Importar copia<input type="file" accept="application/json" data-act-change="import" hidden></label>
+    <button class="btn d" data-act="tamper" title="Modifica directamente un asiento sin pasar por la aplicación, como haría un intento de manipulación">Simular manipulación del registro</button>
+    <button class="btn d" data-act="reset">Reiniciar datos de demostración</button></div></div>
+  <div class="card"><h3>Log de auditoría (accesos, exportaciones, correcciones)</h3><div class="tw"><table class="t"><thead><tr><th>N.º</th><th>Fecha y hora</th><th>Actor</th><th>Acción</th><th>Detalle</th></tr></thead><tbody>
+  ${DB.audit.slice(-300).reverse().map(a => `<tr><td>${a.seq}</td><td>${fmtFH(a.registradoEn)}</td><td>${esc(a.actor)}</td><td><span class="tag">${esc(a.accion)}</span></td><td class="small">${esc(a.detalle)}</td></tr>`).join('')}
+  </tbody></table></div></div>`;
+}
+
+function aEmpresa() {
+  const E = DB.empresa, C = DB.config;
+  return `<div class="grid g2"><div class="card"><h3>Datos de la empresa</h3><form data-form="empresa" class="grid">
+    <label class="f">Razón social<input name="razon" value="${esc(E.razon)}" required></label>
+    <label class="f">CIF<input name="cif" value="${esc(E.cif)}" required></label>
+    <label class="f">Código de cuenta de cotización (CCC)<input name="ccc" value="${esc(E.ccc)}"></label>
+    <label class="f">Centro de trabajo<input name="centro" value="${esc(E.centro)}"></label>
+    <button class="btn p">Guardar</button></form></div>
+  <div class="card"><h3>Ajustes</h3><form data-form="config" class="grid">
+    <label class="f">PIN de administración<input name="adminPin" value="${esc(C.adminPin)}" required></label>
+    <label class="f">Código de acceso de Inspección / representantes<input name="codigoInspeccion" value="${esc(C.codigoInspeccion)}" required></label>
+    <label class="f">Identificador del terminal<input name="terminalId" value="${esc(C.terminalId)}" required></label>
+    <label class="f">Antirrebote: ignorar el mismo llavero durante (segundos)<input name="antiRebote" type="number" min="5" max="600" value="${C.antiRebote}"></label>
+    <label class="f">Máximo de horas ordinarias diarias (alerta)<input name="maxDiaria" type="number" min="1" max="12" step="0.5" value="${C.maxDiaria}"></label>
+    <label class="f">Horas tras las que una entrada sin salida se considera olvido<input name="horasEnCurso" type="number" min="6" max="24" value="${C.horasEnCurso}"></label>
+    <label class="f">Festivos (AAAA-MM-DD separados por comas)<textarea name="festivos" rows="2">${esc((C.festivos || []).join(', '))}</textarea></label>
+    <button class="btn p">Guardar ajustes</button></form></div></div>`;
+}
+
+/* =========================================================================
+   EVENTOS
+   ========================================================================= */
+function actorActual() { return S.view === 'insp' ? `Inspección: ${S.auth.insp}` : S.view === 'trab' ? `Trabajador: ${emp(S.auth.trab)?.nombre}` : 'Administración'; }
+function modal(title, inner) { S.modal = { html: `<h3>${title}</h3>${inner}` }; render(); }
+
+const ACT = {
+  go: d => { S.view = d.v; S.flash = null; render(); },
+  tab: d => { S.adminTab = d.t; render(); },
+  logout: () => { if (S.auth.admin) audit('Administración', 'LOGOUT', ''); if (S.auth.insp) audit(S.auth.insp, 'LOGOUT_INSPECCION', ''); if (S.auth.trab) audit(emp(S.auth.trab).nombre, 'LOGOUT_TRABAJADOR', '');
+    S.auth = { admin: false, insp: null, trab: null }; saveDB(); S.view = 'terminal'; render(); },
+  nfc: () => activarNFC(),
+  simTap: d => fichar(d.uid, 'SIMULADOR'),
+  simUnknown: () => fichar('04DEADBEEF0001', 'SIMULADOR'),
+  toggleNet: () => { S.simOffline = !S.simOffline; if (!S.simOffline) sincronizar(); render(); },
+  inspDet: d => { S.inspDet = S.inspDet === d.id ? null : d.id; render(); },
+  pdf: d => { const ids = idsInforme(d.who); if (ids.length) exportarPDF(ids, S.mes, actorActual()); },
+  xls: d => { const ids = idsInforme(d.who); if (ids.length) exportarExcel(ids, S.mes, actorActual()); },
+  fixFalta: d => { S.prefill = { emp: d.emp, fecha: d.fecha, tipo: d.tipo }; S.adminTab = 'fichajes'; S.ff.emp = d.emp; render(); },
+  anular: d => modal(`Anular asiento n.º ${d.seq}`, `<p class="small muted">El asiento seguirá visible en el registro, marcado como anulado, junto con el motivo y el autor.</p>
+    <form data-form="anular" class="grid"><input type="hidden" name="seq" value="${d.seq}"><label class="f">Motivo<input name="motivo" required minlength="5" placeholder="p. ej. lectura accidental del llavero al dejar la OR"></label>
+    <div class="row"><button type="button" class="btn" data-act="closeModal">Cancelar</button><button class="btn d">Anular</button></div></form>`),
+  corregir: d => { const r = DB.ledger.find(x => x.seq === +d.seq); modal(`Corregir hora del asiento n.º ${d.seq}`, `<p class="small muted">Se anulará el asiento original (${r.tipo} ${fmtFH(r.ts)}) y se añadirá uno manual con la hora correcta. Ambos quedan trazados.</p>
+    <form data-form="corregir" class="grid"><input type="hidden" name="seq" value="${d.seq}"><label class="f">Fecha<input type="date" name="fecha" value="${dayKey(r.ts)}" required></label><label class="f">Hora correcta<input type="time" name="hora" value="${fmtHora(r.ts)}" required></label>
+    <label class="f">Motivo<input name="motivo" required minlength="5"></label><div class="row"><button type="button" class="btn" data-act="closeModal">Cancelar</button><button class="btn p">Guardar corrección</button></div></form>`); },
+  closeModal: () => { S.modal = null; render(); },
+  verAsis: (d, a, ev) => { if (ev.target.closest('.det')) return; S.asisEmp = S.asisEmp === d.id ? null : d.id; render(); },
+  justificar: d => modal('Registrar ausencia justificada', `<p class="small muted">Las ausencias justificadas no cuentan como faltas y reducen la jornada teórica del mes. El cambio queda registrado en el log de auditoría.</p>
+    <form data-form="justificar" class="grid"><label class="f">Trabajador/a<select name="emp" required>${optsEmp(d.emp)}</select></label>
+    <div class="row"><label class="f" style="flex:1">Desde<input type="date" name="desde" required value="${d.fecha || dayKey(new Date())}"></label><label class="f" style="flex:1">Hasta<input type="date" name="hasta" value="${d.fecha || ''}"></label></div>
+    <label class="f">Tipo<select name="tipo">${TIPOS_AUSENCIA.map(t => `<option>${t}</option>`).join('')}</select></label>
+    <label class="f">Observaciones<input name="nota" placeholder="Opcional"></label>
+    <div class="row"><button type="button" class="btn" data-act="closeModal">Cancelar</button><button class="btn p">Guardar</button></div></form>`),
+  quitarAus: d => { const i = DB.ausencias.findIndex(a => a.id === d.id); if (i < 0) return; const a = DB.ausencias[i]; DB.ausencias.splice(i, 1);
+    audit('Administración', 'AUSENCIA_ELIMINADA', `${emp(a.empleadoId).nombre} · ${fmtFecha(keyToDate(a.fecha))} · ${a.tipo}`); saveDB(); render(); },
+  xlsAsis: () => exportarAsistencia(),
+  newEmp: () => { S.editEmp = 'new'; render(); },
+  editEmp: d => { S.editEmp = d.id; render(); },
+  cancelEmp: () => { S.editEmp = null; render(); },
+  bajaEmp: d => { const e = emp(d.id); e.activo = false; e.baja = new Date().toISOString(); audit('Administración', 'BAJA_EMPLEADO', e.nombre); saveDB(); render(); },
+  altaEmp: d => { const e = emp(d.id); e.activo = true; delete e.baja; audit('Administración', 'REACTIVACION_EMPLEADO', e.nombre); saveDB(); render(); },
+  genUid: () => { $('#uidInput').value = fmtUid(randUid(Math.random)); },
+  leerLlavero: () => {
+    if (S.nfc !== 'activo') return toast('Activa primero el lector NFC desde la pantalla del terminal (solo en Chrome Android).');
+    toast('Acerque ahora el llavero al lector…');
+    S.nfcCapture = sn => { const i = $('#uidInput'); if (i) i.value = fmtUid(sn); toast('Llavero leído: ' + fmtUid(sn)); };
+  },
+  verificar: () => { const v = verifyChain(DB.ledger); audit('Administración', 'VERIFICACION_INTEGRIDAD', v.ok ? `OK · ${v.count} asientos` : `ROTA en ${v.brokenAt}`); saveDB(); toast(v.ok ? 'Cadena verificada: sin alteraciones' : `Cadena rota en el asiento ${v.brokenAt}`); render(); },
+  tamper: () => {
+    const c = DB.ledger.filter(r => r.tipo === 'SALIDA'), r = c[Math.floor(c.length / 2)];
+    if (!r) return; const d = new Date(r.ts); d.setHours(d.getHours() + 1); r.ts = d.toISOString(); saveDB();
+    toast(`Se ha alargado 1 h la salida del asiento n.º ${r.seq} editando los datos directamente. Comprueba los avisos.`); render();
+  },
+  reset: () => modal('Reiniciar datos de demostración', `<p>Se borrarán todos los datos de esta demo en este navegador y se generarán datos de ejemplo nuevos.</p><div class="row"><button class="btn" data-act="closeModal">Cancelar</button><button class="btn d" data-act="resetOk">Reiniciar</button></div>`),
+  resetOk: () => { seed(); S.modal = null; S.auth = { admin: true, insp: null, trab: null }; render(); toast('Datos de demostración regenerados'); },
+  backup: () => { descargar(new Blob([JSON.stringify(DB, null, 1)], { type: 'application/json' }), `copia_registro_jornada_${dayKey(new Date())}.json`).then(ok => { if (ok) { audit('Administración', 'COPIA_SEGURIDAD', 'Exportación JSON'); saveDB(); } }); },
+};
+function idsInforme(who) {
+  if (who === 'self') return [S.auth.trab];
+  const sel = who === 'insp' ? S.inspEmp : S.repEmp;
+  return sel ? [sel] : DB.empleados.filter(e => e.activo || informeMensual(e.id, S.mes).diasTrab).map(e => e.id);
+}
+
+const FORM = {
+  loginAdmin: f => { if (f.pin !== DB.config.adminPin) return toast('PIN incorrecto'); S.auth.admin = true; audit(f.usuario || 'Administración', 'LOGIN_ADMIN', 'Acceso a administración'); saveDB(); render(); },
+  loginInsp: f => { if (f.codigo !== DB.config.codigoInspeccion) { audit(f.quien, 'LOGIN_INSPECCION_FALLIDO', ''); saveDB(); return toast('Código incorrecto'); }
+    S.auth.insp = f.quien.trim(); audit(S.auth.insp, 'LOGIN_INSPECCION', 'Acceso telemático de consulta'); saveDB(); render(); },
+  loginTrab: f => { const e = DB.empleados.find(x => x.nif.toUpperCase() === f.nif.trim().toUpperCase()); if (!e || e.pin !== f.pin) return toast('NIF o PIN incorrectos');
+    S.auth.trab = e.id; audit(e.nombre, 'LOGIN_TRABAJADOR', 'Consulta de su registro'); saveDB(); render(); },
+  manual: f => {
+    if (!f.emp) return toast('Selecciona un trabajador');
+    const ts = new Date(`${f.fecha}T${f.hora}`); if (ts > new Date()) return toast('No se pueden registrar fichajes en el futuro');
+    anadirManual(f.emp, ts.toISOString(), f.tipo, f.motivo.trim(), 'Administración'); S.prefill = null; saveDB(); toast('Fichaje manual registrado'); render();
+  },
+  justificar: f => {
+    if (!f.emp) return toast('Selecciona un trabajador');
+    const hasta = f.hasta || f.desde; if (hasta < f.desde) return toast('La fecha final es anterior a la inicial');
+    let n = 0;
+    for (let d = keyToDate(f.desde); dayKey(d) <= hasta; d.setDate(d.getDate() + 1)) {
+      const k = dayKey(d); if (d.getDay() === 0 || d.getDay() === 6 || esFestivo(k) || ausenciaDe(f.emp, k)) continue;
+      DB.ausencias.push({ id: 'A' + Date.now().toString(36) + n, empleadoId: f.emp, fecha: k, tipo: f.tipo, nota: f.nota || '', autor: 'Administración', creado: new Date().toISOString() }); n++;
+    }
+    audit('Administración', 'AUSENCIA_JUSTIFICADA', `${emp(f.emp).nombre} · ${fmtFecha(keyToDate(f.desde))}${hasta !== f.desde ? ' – ' + fmtFecha(keyToDate(hasta)) : ''} · ${f.tipo} · ${n} día(s) laborable(s)`);
+    S.modal = null; saveDB(); toast(`${n} día(s) justificados`); render();
+  },
+  anular: f => { anularMarcaje(+f.seq, f.motivo.trim(), 'Administración'); S.modal = null; saveDB(); toast('Asiento anulado'); render(); },
+  corregir: f => {
+    const r = DB.ledger.find(x => x.seq === +f.seq), ts = new Date(`${f.fecha}T${f.hora}`);
+    if (ts > new Date()) return toast('No se pueden registrar fichajes en el futuro');
+    anularMarcaje(r.seq, `Corrección de hora: ${f.motivo.trim()}`, 'Administración');
+    anadirManual(r.empleadoId, ts.toISOString(), r.tipo, `Sustituye al asiento n.º ${r.seq}: ${f.motivo.trim()}`, 'Administración');
+    S.modal = null; saveDB(); toast('Corrección registrada'); render();
+  },
+  empleado: f => {
+    const uid = normUid(f.uid), nif = f.nif.trim().toUpperCase();
+    const dupUid = uid && DB.empleados.find(e => e.uid === uid && e.id !== S.editEmp && e.activo);
+    if (dupUid) return toast(`Ese llavero ya está asignado a ${dupUid.nombre}`);
+    if (DB.empleados.find(e => e.nif === nif && e.id !== S.editEmp)) return toast('Ya existe un empleado con ese NIF');
+    const data = { nombre: f.nombre.trim(), nif, puesto: f.puesto.trim(), seccion: f.seccion, hEntM: f.hEntM, hEntT: f.hEntT, jornadaSemanal: +f.jornadaSemanal, uid, pin: f.pin.trim() };
+    if (S.editEmp === 'new') { const e = { id: 'E' + String(DB.empleados.length + 1).padStart(2, '0'), ...data, activo: true, alta: new Date().toISOString() }; DB.empleados.push(e); audit('Administración', 'ALTA_EMPLEADO', `${e.nombre} · llavero ${fmtUid(uid) || '—'}`); }
+    else { const e = emp(S.editEmp), cambios = Object.keys(data).filter(k => String(e[k]) !== String(data[k])); Object.assign(e, data); audit('Administración', 'EDICION_EMPLEADO', `${e.nombre} · campos: ${cambios.join(', ') || 'ninguno'}`); }
+    S.editEmp = null; saveDB(); toast('Empleado guardado'); render();
+  },
+  empresa: f => { Object.assign(DB.empresa, f); audit('Administración', 'DATOS_EMPRESA', 'Actualizados'); saveDB(); toast('Datos guardados'); render(); },
+  config: f => { const C = DB.config; C.adminPin = f.adminPin; C.codigoInspeccion = f.codigoInspeccion; C.terminalId = f.terminalId; C.antiRebote = +f.antiRebote; C.maxDiaria = +f.maxDiaria; C.horasEnCurso = +f.horasEnCurso; C.festivos = (f.festivos || '').split(/[\s,;]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x));
+    audit('Administración', 'AJUSTES', 'Actualizados'); saveDB(); toast('Ajustes guardados'); render(); },
+};
+
+document.addEventListener('click', e => {
+  const a = e.target.closest('[data-act]'); if (!a) return;
+  if (a.dataset.act === 'closeModal' && e.target !== a && a.classList.contains('modal-bg')) return;
+  ACT[a.dataset.act]?.(a.dataset, a, e);
+});
+document.addEventListener('submit', e => {
+  const f = e.target.closest('[data-form]'); if (!f) return; e.preventDefault();
+  FORM[f.dataset.form]?.(Object.fromEntries(new FormData(f)));
+});
+document.addEventListener('change', e => {
+  const b = e.target.dataset.bind;
+  if (b) { const [k, sub] = b.split('.'); if (sub) S[k][sub] = e.target.value; else S[k] = e.target.value; S.inspDet = null; return render(); }
+  if (e.target.dataset.actChange === 'import') {
+    const file = e.target.files[0]; if (!file) return;
+    file.text().then(t => {
+      const d = JSON.parse(t); if (!d.ledger || !d.empleados) throw new Error('formato no válido');
+      DB = d; const v = verifyChain(DB.ledger); audit('Administración', 'IMPORTACION', `${file.name} · cadena ${v.ok ? 'íntegra' : 'ROTA en ' + v.brokenAt}`); saveDB(); render();
+      toast(v.ok ? 'Copia importada: cadena íntegra' : 'Copia importada, pero la cadena está ROTA');
+    }).catch(err => toast('No se pudo importar: ' + err.message));
+  }
+});
+window.addEventListener('online', () => { renderNav(); sincronizar(); });
+window.addEventListener('offline', () => render());
+setInterval(tick, 1000);
+setInterval(() => { if (DB.queue.length && online()) sincronizar(); }, 10000);
+
+/* =========================================================================
+   DATOS DE DEMOSTRACIÓN (ficticios)
+   ========================================================================= */
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function randUid(r) { return '04' + Array.from({ length: 6 }, () => Math.floor(r() * 256).toString(16).padStart(2, '0')).join('').toUpperCase(); }
+function seed() {
+  const r = rng(20260428), now = new Date();
+  DB = { version: 1, creado: now.toISOString(),
+    empresa: { razon: 'Talleres Fariñas, S.L.', cif: 'B36000000', ccc: '36 1234567 89', centro: 'Taller y concesión oficial · Vigo (Pontevedra)' },
+    config: { adminPin: '1234', codigoInspeccion: 'ITSS-2026', terminalId: 'TAB-MOSTRADOR-OR', antiRebote: 30, maxDiaria: 9, horasEnCurso: 16, retencionAnios: 4 },
+    empleados: [], ledger: [], audit: [], queue: [], ausencias: [] };
+  const plantilla = [
+    ['Manuel Fariñas Costas', 'Jefe de taller'], ['Xosé Lois Pereira Rial', 'Mecánico oficial 1.ª'], ['Brais Domínguez Vidal', 'Mecánico oficial 1.ª'],
+    ['Iago Comesaña Lago', 'Electromecánico'], ['Antón Rodríguez Paz', 'Mecánico oficial 2.ª'], ['Roi Martínez Souto', 'Chapista'],
+    ['Carlos Gómez Alonso', 'Pintor'], ['Diego Fernández Barreiro', 'Mecánico oficial 2.ª'], ['Pablo Otero Castro', 'Mecánico oficial 3.ª'],
+    ['Martín Lorenzo Pazos', 'Ayudante de taller'], ['Uxía Varela Novoa', 'Recepción de vehículos'], ['Lucía Álvarez Iglesias', 'Administración'],
+    ['Sergio Prieto Freire', 'Recambios'], ['Hugo Estévez Soto', 'Electromecánico']];
+  plantilla.forEach(([nombre, puesto], i) => {
+    const n = 10000000 + Math.floor(r() * 89999999), nif = n + 'TRWAGMYFPDXBNJZSQVHLCKE'[n % 23];
+    DB.empleados.push({ id: 'E' + pad(i + 1), nombre, nif: String(nif), puesto, seccion: seccionPorPuesto(puesto), hEntM: horarioPorPuesto(puesto)[0], hEntT: horarioPorPuesto(puesto)[1], jornadaSemanal: 40, uid: randUid(r), pin: String(n).slice(-4), activo: true, alta: new Date(now.getFullYear() - 1, 0, 8).toISOString() });
+  });
+  appendChained(DB.audit, { actor: 'sistema', accion: 'PUESTA_EN_MARCHA', detalle: 'Alta del sistema de registro de jornada y de la plantilla', registradoEn: new Date(now - 30 * 864e5).toISOString() });
+  const at = (base, h, m, jitter) => { const d = new Date(base); d.setHours(h, m, 0, 0); d.setSeconds(Math.floor(r() * 60)); return new Date(d.getTime() + Math.round((r() * 2 - 1) * jitter) * 60000); };
+  const marc = [], manuales = [], accidental = [];
+  const laborables = [];
+  for (let b = 34; b >= 0; b--) { const d = new Date(now); d.setDate(now.getDate() - b); d.setHours(0, 0, 0, 0); if (d.getDay() > 0 && d.getDay() < 6) laborables.push(d); }
+  DB.config.inicioRegistro = dayKey(laborables[0]); DB.config.festivos = [];
+  // retrasos de ejemplo: "díasAtrás-empleado-marcaje" -> minutos tarde (marcaje 0 = entrada mañana, 2 = entrada tarde)
+  const TARDE = { '0-8-0': 14, '1-13-0': 6, '2-3-0': 12, '3-6-2': 17, '4-10-0': 7, '5-8-0': 23, '6-11-2': 13, '7-1-0': 8, '9-0-0': 16, '10-12-2': 11, '12-6-0': 21, '15-3-2': 9, '17-2-0': 26, '20-7-2': 18 };
+  const AUS = { '0-9': 'Vacaciones', '1-9': 'Vacaciones', '2-9': 'Vacaciones', '16-11': 'Asunto propio' };
+  laborables.forEach((day, idx) => {
+    const back = laborables.length - 1 - idx;                     // n.º de días laborables hacia atrás (0 = hoy si es laborable)
+    if (dayKey(day) !== dayKey(now) && back === 0) return;
+    DB.empleados.forEach((e, i) => {
+      if (AUS[back + '-' + i]) { DB.ausencias.push({ id: 'A' + back + i, empleadoId: e.id, fecha: dayKey(day), tipo: AUS[back + '-' + i], nota: '', autor: 'Administración', creado: new Date(day.getTime() - 7 * 864e5).toISOString() }); return; }
+      if ((back === 11 && i === 4) || (back === 19 && i === 8)) return;   // faltas sin justificar
+      if (back === 0 && i === 13) return;                          // hoy: aún no ha fichado
+      const ofi = i >= 10 && i <= 11 ? 30 : 0;                      // recepción/administración entran 30 min más tarde
+      let t = [at(day, 8, ofi, 6), at(day, 13, ofi, 5), at(day, 15, ofi, 5), at(day, 18, ofi, 9)];
+      if (back === 6 && i === 5) t[3] = at(day, 20, 15, 4);         // jornada larga -> alerta > 9 h
+      [0, 2].forEach(k => { const tm = TARDE[`${back}-${i}-${k}`]; if (tm) t[k] = at(day, k ? 15 : 8, ofi + tm, 0); else if (t[k] > at(day, k ? 15 : 8, ofi + 5, 0)) t[k] = at(day, k ? 15 : 8, ofi + 2, 2); });
+      const offline = back === 9;                                   // corte de red por la tarde (simulacro)
+      t.forEach((ts, k) => {
+        if (ts > now) return;
+        if (back === 4 && i === 2 && k === 3) return;               // olvido de salida (queda pendiente)
+        const rec = { tipo: k % 2 ? 'SALIDA' : 'ENTRADA', empleadoId: e.id, uid: e.uid, ts: ts.toISOString(), origen: 'NFC', terminal: DB.config.terminalId, offline: offline && k >= 2 };
+        if (back === 8 && i === 7 && k === 0) { manuales.push({ ...rec, uid: null, origen: 'MANUAL', motivo: 'Olvidó fichar la entrada; confirmado por el jefe de taller', autor: 'Administración' }); return; }
+        marc.push(rec);
+        if (back === 13 && i === 1 && k === 0) {                      // lectura accidental al dejar la OR
+          const a1 = new Date(ts.getTime() + 2.2 * 3600e3), a2 = new Date(a1.getTime() + 75e3);
+          accidental.push({ ...rec, tipo: 'SALIDA', ts: a1.toISOString() }, { ...rec, tipo: 'ENTRADA', ts: a2.toISOString() });
+        }
+      });
+    });
+  });
+  marc.push(...accidental);
+  const cierre = new Date(now); cierre.setDate(now.getDate() - 1); cierre.setHours(19, 5, 0, 0);
+  const regC = cierre.toISOString();
+  const pushM = m => appendChained(DB.ledger, { ...m, registradoEn: m.offline ? new Date(new Date(m.ts).getTime() + 3600e3).toISOString() : m.ts, sincronizadoEn: m.offline ? new Date(new Date(m.ts).getTime() + 3600e3).toISOString() : undefined });
+  marc.sort(byTs);
+  marc.filter(m => m.ts < regC).forEach(pushM);
+  const offDay = marc.find(m => m.offline);
+  if (offDay) appendChained(DB.audit, { actor: 'terminal', accion: 'SINCRONIZACION', detalle: 'Fichajes registrados sin conexión subidos al registro', registradoEn: new Date(new Date(offDay.ts).getTime() + 5 * 3600e3).toISOString() });
+  // Correcciones administrativas (se registran después, al cierre del día anterior)
+  manuales.forEach(m => { const x = appendChained(DB.ledger, { ...m, registradoEn: regC }); appendChained(DB.audit, { actor: 'Administración', accion: 'FICHAJE_MANUAL', detalle: `Asiento nº ${x.seq} · ${m.motivo}`, registradoEn: regC }); });
+  DB.ledger.filter(l => accidental.some(a => a.ts === l.ts && a.empleadoId === l.empleadoId)).forEach(l => {
+    const x = appendChained(DB.ledger, { tipo: 'ANULACION', ref: l.seq, empleadoId: l.empleadoId, ts: regC, origen: 'ADMIN', motivo: 'Lectura accidental del llavero al dejar la orden de reparación en el mostrador', autor: 'Administración', registradoEn: regC });
+    appendChained(DB.audit, { actor: 'Administración', accion: 'ANULACION', detalle: `Asiento nº ${l.seq} · ${x.motivo}`, registradoEn: regC });
+  });
+  marc.filter(m => m.ts >= regC).forEach(pushM);              // fichajes de hoy, después del cierre
+  saveDB();
+}
+
+/* =========================================================================
+   ARRANQUE
+   ========================================================================= */
+(async () => {
+  try { if ('NDEFReader' in window && navigator.permissions) { const st = await navigator.permissions.query({ name: 'nfc' }); if (st.state === 'granted') activarNFC(); } } catch (e) {}
+})();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.nfc === 'activo') { try { navigator.wakeLock?.request('screen'); } catch (e) {} } });
+DB = loadDB();
+if (!DB) seed();
+else migrar();
+function migrar() {
+  let cambios = false;
+  if (!DB.config.v2) { if (DB.config.antiRebote === 60) DB.config.antiRebote = 30; DB.config.v2 = true; cambios = true; }
+  DB.empleados.forEach(e => { if (!e.seccion) { e.seccion = seccionPorPuesto(e.puesto); cambios = true; } });
+  if (!DB.ausencias) { DB.ausencias = []; cambios = true; }
+  if (!DB.config.festivos) { DB.config.festivos = []; cambios = true; }
+  if (!DB.config.inicioRegistro) { DB.config.inicioRegistro = DB.ledger.length ? dayKey(DB.ledger.slice().sort(byTs)[0].ts) : dayKey(new Date()); cambios = true; }
+  DB.empleados.forEach(e => { if (e.hEntM === undefined) { [e.hEntM, e.hEntT] = horarioPorPuesto(e.puesto); cambios = true; } });
+  if (cambios) saveDB();
+}
+render();
+</script>
+</body>
+</html>
