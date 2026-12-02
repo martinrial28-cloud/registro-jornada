@@ -157,7 +157,7 @@ table.asis tr.det>td{background:#fbfcfe;padding:14px}
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="logo">TF</span><div><b>Talleres Fariñas</b><small>Registro de jornada · demo</small></div></div>
+  <div class="brand"><span class="logo">TF</span><div><b>Talleres Fariñas</b><small id="modoTxt">Registro de jornada · demo</small></div></div>
   <nav id="nav"></nav>
   <div id="status" class="row" style="gap:6px"></div>
 </header>
@@ -257,6 +257,7 @@ const S = { view: 'terminal', adminTab: 'panel', auth: { admin: false, insp: nul
   nfcCapture: null, lastScan: null, flash: null, modal: null, mes: mesActual(),
   ff: { emp: '', desde: '', hasta: '' }, inspEmp: '', inspDet: null, repEmp: '', editEmp: null, prefill: null, asisSec: '', asisEmp: null, asisNivel: '5' };
 
+const esDemo = () => DB.modo !== 'real';
 const online = () => navigator.onLine && !S.simOffline;
 const emp = id => DB.empleados.find(e => e.id === id);
 const anuladas = () => new Set(DB.ledger.filter(r => r.tipo === 'ANULACION').map(r => r.ref));
@@ -317,7 +318,8 @@ function fichar(uidRaw, origen) {
   const uid = normUid(uidRaw);
   if (!uid) return flash('error', 'Lectura vacía', 'Vuelva a acercar el llavero');
   const e = DB.empleados.find(x => x.uid === uid && x.activo);
-  if (!e) { audit('terminal', 'LLAVERO_DESCONOCIDO', fmtUid(uid)); saveDB(); return flash('error', 'Llavero no reconocido', `UID ${fmtUid(uid)} · Avise al responsable`); }
+  if (!e) { audit('terminal', 'TARJETA_DESCONOCIDA', fmtUid(uid)); saveDB(); S.uidPendiente = { uid, t: Date.now() };
+    return flash('error', 'Tarjeta no asignada', `Código ${fmtUid(uid)} · Un responsable puede asignarla con el botón de abajo`); }
   if (S.lastScan && S.lastScan.uid === uid && Date.now() - S.lastScan.t < DB.config.antiRebote * 1000)
     return flash('info', e.nombre.split(' ')[0], 'Su fichaje ya se registró hace unos segundos');
   const tipo = estaDentro(e.id) ? 'SALIDA' : 'ENTRADA';
@@ -660,6 +662,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.style.displa
 const NFC_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 8.3a5 5 0 0 1 0 7.4"/><path d="M9.5 5.8a9 9 0 0 1 0 12.4"/><path d="M13 3.3a13 13 0 0 1 0 17.4"/><circle cx="3" cy="12" r="1" fill="currentColor"/></svg>';
 
 function renderNav() {
+  $('#modoTxt').textContent = esDemo() ? 'Registro de jornada · demo' : 'Registro de jornada · en pruebas';
   const items = [['terminal', 'Terminal de fichaje'], ['trab', 'Mi registro'], ['admin', 'Administración'], ['insp', 'Inspección']];
   const logged = S.auth.admin || S.auth.insp || S.auth.trab;
   $('#nav').innerHTML = items.map(([k, l]) => `<button class="${S.view === k ? 'on' : ''}" data-act="go" data-v="${k}">${l}</button>`).join('') +
@@ -688,27 +691,28 @@ function tick() {
 function vTerminal() {
   const f = S.flash;
   const tap = f ? `<div class="tap ${f.type}">
-      ${f.type === 'in' || f.type === 'out' ? `<div class="ft">${f.type === 'in' ? 'Bienvenido' : 'Gracias por tu trabajo'}</div><div class="fn">${esc(f.name)}</div>` : `<div class="fn">${esc(f.title)}</div>`}
+      ${f.type === 'in' || f.type === 'out' ? `<div class="ft">${f.title === 'ENTRADA' ? 'Bienvenido' : f.title === 'SALIDA' ? 'Gracias por tu trabajo' : esc(f.title)}</div><div class="fn">${esc(f.name)}</div>` : `<div class="fn">${esc(f.title)}</div>`}
       <div class="fs">${esc(f.sub)}</div></div>`
-    : `<div class="tap">${NFC_SVG}<div class="big">Acerque su llavero</div><small>El fichaje de entrada o salida se registra automáticamente</small></div>`;
+    : `<div class="tap">${NFC_SVG}<div class="big">Acerque su tarjeta</div><small>El fichaje de entrada o salida se registra automáticamente</small></div>`;
   const nfcChip = S.nfc === 'activo' ? '<span class="chip ok"><span class="dot"></span>Lector NFC activo</span>'
     : `<span class="chip ${S.nfc === 'inactivo' ? 'warn' : 'bad'}"><span class="dot"></span>Lector NFC ${S.nfc}</span> <button class="btn s" data-act="nfc">Activar lector</button>`;
   const act = DB.empleados.filter(e => e.activo);
   return `<section class="terminal">
     <div class="tclock" id="tclock"></div><div class="tdate" id="tdate"></div>
     ${tap}
+    ${S.uidPendiente && Date.now() - S.uidPendiente.t < 90000 ? `<button class="btn" style="font-size:18px;padding:12px 20px" data-act="asignarTarjeta">Asignar la tarjeta ${esc(fmtUid(S.uidPendiente.uid))} a un empleado</button>` : ''}
     <div class="tstatus">${nfcChip}
       <span class="chip ${online() ? 'ok' : 'bad'}"><span class="dot"></span>${online() ? 'Conectado' : 'Sin conexión · los fichajes se guardan en el terminal'}</span>
       ${DB.queue.length ? `<span class="chip warn">${DB.queue.length} fichaje(s) pendientes de sincronizar</span>` : ''}
       <span class="chip">${esc(DB.config.terminalId)}</span>
       ${S.lastUid ? `<span class="chip" title="Diagnóstico: último código leído por el lector">Última lectura ${esc(fmtUid(S.lastUid.uid) || S.lastUid.uid)} · ${fmtHoraS(S.lastUid.t)}</span>` : ''}</div>
   </section>
-  <details class="card demo" open><summary>Simulador de llaveros (solo para la demo en el ordenador)</summary>
+  ${esDemo() ? `<details class="card demo" open><summary>Simulador de llaveros (solo para la demo en el ordenador)</summary>
     <p class="muted small">Cada botón equivale a acercar el llavero de esa persona al lector. El estado indica si ahora mismo está dentro o fuera.</p>
     <div class="row"><button class="btn ${S.simOffline ? 'd' : ''}" data-act="toggleNet">${S.simOffline ? 'Restablecer conexión' : 'Simular corte de red'}</button>
       <button class="btn" data-act="simUnknown">Llavero desconocido</button></div>
     ${SECCIONES.map(sec => { const l = act.filter(e => e.seccion === sec); return l.length ? `<h3 style="margin:14px 0 0;font-size:14px">${sec}</h3><div class="simgrid">${l.map(e => `<button data-act="simTap" data-uid="${e.uid}"><b>${esc(e.nombre)}</b><span>${esc(e.puesto)} · ${estaDentro(e.id) ? '🟢 dentro' : '⚪ fuera'}</span></button>`).join('')}</div>` : ''; }).join('')}
-  </details>`;
+  </details>` : ''}`;
 }
 
 /* ---------- Trabajador ---------- */
@@ -717,7 +721,7 @@ function vTrabajador() {
     <p class="muted small">Cada persona trabajadora puede consultar y descargar su registro de jornada en cualquier momento.</p>
     <form data-form="loginTrab" class="grid"><label class="f">NIF<input name="nif" required autocomplete="off"></label>
     <label class="f">PIN<input name="pin" type="password" required inputmode="numeric"></label><button class="btn p">Entrar</button></form>
-    <div class="hint">Demo: NIF de cualquier empleado (ver Administración → Empleados); el PIN son las 4 últimas cifras del NIF.</div></div>`;
+    ${esDemo() ? '<div class="hint">Demo: NIF de cualquier empleado (ver Administración → Empleados); el PIN son las 4 últimas cifras del NIF.</div>' : ''}</div>`;
   const e = emp(S.auth.trab), r = informeMensual(e.id, S.mes);
   return `<div class="card"><div class="row" style="justify-content:space-between">
       <div><h2>${esc(e.nombre)}</h2><div class="muted">${esc(e.puesto)} · NIF ${esc(e.nif)} · ${estaDentro(e.id) ? '<span class="chip ok">Ahora: dentro</span>' : '<span class="chip">Ahora: fuera</span>'}</div></div>
@@ -747,7 +751,7 @@ function vInspeccion() {
     <p class="muted small">Acceso telemático de solo lectura al registro de jornada para la Inspección de Trabajo y Seguridad Social y la representación legal de las personas trabajadoras. Todos los accesos quedan registrados.</p>
     <form data-form="loginInsp" class="grid"><label class="f">Identificación (nombre y n.º de acreditación)<input name="quien" required></label>
     <label class="f">Código de acceso<input name="codigo" type="password" required></label><button class="btn p">Acceder</button></form>
-    <div class="hint">Demo: código <b>${esc(DB.config.codigoInspeccion)}</b> (se cambia en Administración → Empresa).</div></div>`;
+    ${esDemo() ? `<div class="hint">Demo: código <b>${esc(DB.config.codigoInspeccion)}</b> (se cambia en Administración → Empresa).</div>` : ''}</div>`;
   const v = verifyChain(DB.ledger), E = DB.empresa;
   const ids = S.inspEmp ? [S.inspEmp] : DB.empleados.map(e => e.id);
   const reps = ids.map(id => informeMensual(id, S.mes)).filter(r => r.e.activo || r.diasTrab);
@@ -792,9 +796,9 @@ function vAdmin() {
   if (!S.auth.admin) return `<div class="card login"><h2>Administración</h2>
     <form data-form="loginAdmin" class="grid"><label class="f">Usuario<input name="usuario" value="Administración" required></label>
     <label class="f">PIN de administración<input name="pin" type="password" required inputmode="numeric" autofocus></label><button class="btn p">Entrar</button></form>
-    <div class="hint">Demo: PIN <b>1234</b>.</div></div>`;
+    ${esDemo() ? '<div class="hint">Demo: PIN <b>1234</b>.</div>' : ''}</div>`;
   const nAv = avisosHoy().length;
-  const tabs = [['panel', `Panel${nAv ? ` <span class="badge">${nAv}</span>` : ''}`], ['asistencia', 'Horas y asistencia'], ['fichajes', 'Fichajes y correcciones'], ['empleados', 'Empleados y llaveros'], ['informes', 'Informes'], ['auditoria', 'Integridad y auditoría'], ['empresa', 'Empresa y ajustes']];
+  const tabs = [['panel', `Panel${nAv ? ` <span class="badge">${nAv}</span>` : ''}`], ['asistencia', 'Horas y asistencia'], ['fichajes', 'Fichajes y correcciones'], ['empleados', 'Empleados y tarjetas'], ['informes', 'Informes'], ['auditoria', 'Integridad y auditoría'], ['empresa', 'Empresa y ajustes']];
   const body = { panel: aPanel, asistencia: aAsistencia, fichajes: aFichajes, empleados: aEmpleados, informes: aInformes, auditoria: aAuditoria, empresa: aEmpresa }[S.adminTab]();
   return `<div class="tabs">${tabs.map(([k, l]) => `<button class="${S.adminTab === k ? 'on' : ''}" data-act="tab" data-t="${k}">${l}</button>`).join('')}</div>${body}`;
 }
@@ -929,21 +933,21 @@ function aEmpleados() {
   return `${ed ? `<div class="card"><h3>${ed.id ? 'Editar empleado' : 'Alta de empleado'}</h3>
     <form data-form="empleado" class="grid g4">
       <label class="f">Nombre y apellidos<input name="nombre" required value="${esc(ed.nombre)}"></label>
-      <label class="f">NIF<input name="nif" required value="${esc(ed.nif)}"></label>
+      <label class="f">NIF<input name="nif" value="${esc(ed.nif)}"></label>
       <label class="f">Puesto<input name="puesto" required value="${esc(ed.puesto)}"></label>
       <label class="f">Sección<select name="seccion">${SECCIONES.map(x => `<option ${ed.seccion === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="f">Entrada de mañana<input name="hEntM" type="time" value="${esc(ed.hEntM || '')}"></label>
       <label class="f">Entrada de tarde (vacío si jornada continua)<input name="hEntT" type="time" value="${esc(ed.hEntT || '')}"></label>
       <label class="f">Jornada semanal (h)<input name="jornadaSemanal" type="number" min="1" max="40" step="0.5" required value="${ed.jornadaSemanal}"></label>
-      <label class="f">UID del llavero NFC<input name="uid" id="uidInput" value="${esc(fmtUid(ed.uid))}" placeholder="04:A1:B2:…"></label>
-      <label class="f">PIN de consulta<input name="pin" required value="${esc(ed.pin)}" inputmode="numeric"></label>
-      <div class="row" style="grid-column:1/-1"><button type="button" class="btn" data-act="leerLlavero">Leer llavero con NFC</button><button type="button" class="btn" data-act="genUid">Generar UID de prueba</button>
+      <label class="f">Código de la tarjeta NFC<input name="uid" id="uidInput" value="${esc(fmtUid(ed.uid))}" placeholder="04:A1:B2:…"></label>
+      <label class="f">PIN de consulta (opcional)<input name="pin" value="${esc(ed.pin)}" inputmode="numeric"></label>
+      <div class="row" style="grid-column:1/-1"><button type="button" class="btn" data-act="leerLlavero">Leer tarjeta con NFC</button><button type="button" class="btn" data-act="genUid">Generar UID de prueba</button>
         <span style="flex:1"></span><button type="button" class="btn" data-act="cancelEmp">Cancelar</button><button class="btn p">Guardar</button></div>
     </form></div>` : ''}
   <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h3 style="margin:0">Plantilla (${DB.empleados.filter(e => e.activo).length} activos)</h3><button class="btn p" data-act="newEmp">Alta de empleado</button></div>
   <p class="muted small">Los empleados no se eliminan: se dan de baja para conservar su registro durante ${DB.config.retencionAnios} años.</p>
-  <div class="tw"><table class="t"><thead><tr><th>Nombre</th><th>NIF</th><th>Puesto</th><th>Sección</th><th>Horario</th><th>Jornada</th><th>Llavero</th><th>Estado</th><th></th></tr></thead><tbody>
-  ${DB.empleados.map(e => `<tr><td>${esc(e.nombre)}</td><td>${esc(e.nif)}</td><td>${esc(e.puesto)}</td><td>${esc(e.seccion)}</td><td>${e.hEntM || '—'} / ${e.hEntT || '—'}</td><td>${e.jornadaSemanal} h</td><td class="mono">${e.uid ? fmtUid(e.uid) : '<span class="tag an">sin llavero</span>'}</td>
+  <div class="tw"><table class="t"><thead><tr><th>Nombre</th><th>NIF</th><th>Puesto</th><th>Sección</th><th>Horario</th><th>Jornada</th><th>Tarjeta</th><th>Estado</th><th></th></tr></thead><tbody>
+  ${DB.empleados.map(e => `<tr><td>${esc(e.nombre)}</td><td>${esc(e.nif)}</td><td>${esc(e.puesto)}</td><td>${esc(e.seccion)}</td><td>${e.hEntM || '—'} / ${e.hEntT || '—'}</td><td>${e.jornadaSemanal} h</td><td class="mono">${e.uid ? fmtUid(e.uid) : '<span class="tag an">sin tarjeta</span>'}</td>
     <td>${e.activo ? (estaDentro(e.id) ? '<span class="chip ok">dentro</span>' : '<span class="chip">fuera</span>') : `<span class="tag">baja ${e.baja ? fmtFecha(e.baja) : ''}</span>`}</td>
     <td><button class="btn s" data-act="editEmp" data-id="${e.id}">Editar</button> ${e.activo ? `<button class="btn s d" data-act="bajaEmp" data-id="${e.id}">Baja</button>` : `<button class="btn s" data-act="altaEmp" data-id="${e.id}">Reactivar</button>`}</td></tr>`).join('')}
   </tbody></table></div></div>`;
@@ -973,11 +977,11 @@ function aAuditoria() {
       <tr><td>Log de auditoría</td><td>${va.count} eventos</td><td>${va.ok ? '<span class="chip ok">íntegro</span>' : `<span class="chip bad">roto en n.º ${va.brokenAt}</span>`}</td></tr>
       <tr><td>Huella actual</td><td colspan="2" class="mono" style="word-break:break-all">${v.ok ? v.head : '—'}</td></tr></tbody></table></div>
   </div>
-  <div class="card"><h3>Herramientas de la demo</h3><div class="row">
+  <div class="card"><h3>${esDemo() ? 'Herramientas de la demo' : 'Copias de seguridad'}</h3><div class="row">
     <button class="btn" data-act="backup">Exportar copia de seguridad (JSON)</button>
-    <label class="btn">Importar copia<input type="file" accept="application/json" data-act-change="import" hidden></label>
-    <button class="btn d" data-act="tamper" title="Modifica directamente un asiento sin pasar por la aplicación, como haría un intento de manipulación">Simular manipulación del registro</button>
-    <button class="btn d" data-act="reset">Reiniciar datos de demostración</button></div></div>
+    <label class="btn">Importar copia o plantilla<input type="file" accept="application/json,.json" data-act-change="import" hidden></label>
+    ${esDemo() ? `<button class="btn d" data-act="tamper" title="Modifica directamente un asiento sin pasar por la aplicación, como haría un intento de manipulación">Simular manipulación del registro</button>
+    <button class="btn d" data-act="reset">Reiniciar datos de demostración</button>` : ''}</div></div>
   <div class="card"><h3>Log de auditoría (accesos, exportaciones, correcciones)</h3><div class="tw"><table class="t"><thead><tr><th>N.º</th><th>Fecha y hora</th><th>Actor</th><th>Acción</th><th>Detalle</th></tr></thead><tbody>
   ${DB.audit.slice(-300).reverse().map(a => `<tr><td>${a.seq}</td><td>${fmtFH(a.registradoEn)}</td><td>${esc(a.actor)}</td><td><span class="tag">${esc(a.accion)}</span></td><td class="small">${esc(a.detalle)}</td></tr>`).join('')}
   </tbody></table></div></div>`;
@@ -998,6 +1002,7 @@ function aEmpresa() {
     <label class="f">Antirrebote: ignorar el mismo llavero durante (segundos)<input name="antiRebote" type="number" min="5" max="600" value="${C.antiRebote}"></label>
     <label class="f">Máximo de horas ordinarias diarias (alerta)<input name="maxDiaria" type="number" min="1" max="12" step="0.5" value="${C.maxDiaria}"></label>
     <label class="f">Horas tras las que una entrada sin salida se considera olvido<input name="horasEnCurso" type="number" min="6" max="24" value="${C.horasEnCurso}"></label>
+    <label class="f">Jornada anual del convenio (horas)<input name="horasConvenio" type="number" min="0" value="${C.horasConvenio || ''}"></label>
     <label class="f">Festivos (AAAA-MM-DD separados por comas)<textarea name="festivos" rows="2">${esc((C.festivos || []).join(', '))}</textarea></label>
     <button class="btn p">Guardar ajustes</button></form></div></div>`;
 }
@@ -1028,6 +1033,19 @@ const ACT = {
     <form data-form="corregir" class="grid"><input type="hidden" name="seq" value="${d.seq}"><label class="f">Fecha<input type="date" name="fecha" value="${dayKey(r.ts)}" required></label><label class="f">Hora correcta<input type="time" name="hora" value="${fmtHora(r.ts)}" required></label>
     <label class="f">Motivo<input name="motivo" required minlength="5"></label><div class="row"><button type="button" class="btn" data-act="closeModal">Cancelar</button><button class="btn p">Guardar corrección</button></div></form>`); },
   closeModal: () => { S.modal = null; render(); },
+  asignarTarjeta: () => {
+    if (!S.uidPendiente) return;
+    const libres = DB.empleados.filter(e => e.activo).sort((a, b) => (a.uid ? 1 : 0) - (b.uid ? 1 : 0) || a.nombre.localeCompare(b.nombre));
+    modal(`Asignar tarjeta ${esc(fmtUid(S.uidPendiente.uid))}`, `<p class="small muted">Elige a quién pertenece (mira el nombre de la etiqueta). Requiere el PIN de administración y queda registrado en la auditoría.</p>
+      <form data-form="asignar" class="grid"><label class="f">Empleado<select name="emp" required><option value="">— Selecciona —</option>${libres.map(e => `<option value="${e.id}">${esc(e.nombre)}${e.uid ? ' (ya tiene tarjeta: se reemplazará)' : ''}</option>`).join('')}</select></label>
+      <label class="f">PIN de administración<input name="pin" type="password" inputmode="numeric" required></label>
+      <div class="row"><button type="button" class="btn" data-act="closeModal">Cancelar</button><button class="btn p">Asignar</button></div></form>`);
+  },
+  confirmarPlantilla: () => { const p = S.plantilla; modal('Cargar plantilla real', `<p>Se van a <b>borrar los datos de demostración</b> de este dispositivo y empezará un registro nuevo y vacío con <b>${p.empleados.length} empleados</b> de ${esc(p.empresa?.razon || '')}.</p>
+      <p class="small muted">Elige ahora el PIN de administración y el código de Inspección definitivos (el 1234 de la demo deja de valer).</p>
+      <form data-form="plantilla" class="grid"><label class="f">Nuevo PIN de administración (mín. 4 cifras)<input name="pin" inputmode="numeric" minlength="4" required></label>
+      <label class="f">Código de acceso de Inspección / representantes<input name="cod" minlength="6" required></label>
+      <div class="row"><button type="button" class="btn" data-act="closeModal">Cancelar</button><button class="btn d">Borrar demo y cargar plantilla</button></div></form>`); },
   verAsis: (d, a, ev) => { if (ev.target.closest('.det')) return; S.asisEmp = S.asisEmp === d.id ? null : d.id; render(); },
   justificar: d => modal('Registrar ausencia justificada', `<p class="small muted">Las ausencias justificadas no cuentan como faltas y reducen la jornada teórica del mes. El cambio queda registrado en el log de auditoría.</p>
     <form data-form="justificar" class="grid"><label class="f">Trabajador/a<select name="emp" required>${optsEmp(d.emp)}</select></label>
@@ -1069,12 +1087,27 @@ const FORM = {
   loginAdmin: f => { if (f.pin !== DB.config.adminPin) return toast('PIN incorrecto'); S.auth.admin = true; audit(f.usuario || 'Administración', 'LOGIN_ADMIN', 'Acceso a administración'); saveDB(); render(); },
   loginInsp: f => { if (f.codigo !== DB.config.codigoInspeccion) { audit(f.quien, 'LOGIN_INSPECCION_FALLIDO', ''); saveDB(); return toast('Código incorrecto'); }
     S.auth.insp = f.quien.trim(); audit(S.auth.insp, 'LOGIN_INSPECCION', 'Acceso telemático de consulta'); saveDB(); render(); },
-  loginTrab: f => { const e = DB.empleados.find(x => x.nif.toUpperCase() === f.nif.trim().toUpperCase()); if (!e || e.pin !== f.pin) return toast('NIF o PIN incorrectos');
+  loginTrab: f => { const e = DB.empleados.find(x => x.nif && x.nif.toUpperCase() === f.nif.trim().toUpperCase()); if (!e || !e.pin || e.pin !== f.pin) return toast('NIF o PIN incorrectos');
     S.auth.trab = e.id; audit(e.nombre, 'LOGIN_TRABAJADOR', 'Consulta de su registro'); saveDB(); render(); },
   manual: f => {
     if (!f.emp) return toast('Selecciona un trabajador');
     const ts = new Date(`${f.fecha}T${f.hora}`); if (ts > new Date()) return toast('No se pueden registrar fichajes en el futuro');
     anadirManual(f.emp, ts.toISOString(), f.tipo, f.motivo.trim(), 'Administración'); S.prefill = null; saveDB(); toast('Fichaje manual registrado'); render();
+  },
+  asignar: f => {
+    if (f.pin !== DB.config.adminPin) return toast('PIN incorrecto');
+    if (!f.emp || !S.uidPendiente) return toast('Selecciona un empleado');
+    const e = emp(f.emp), uid = S.uidPendiente.uid, otro = DB.empleados.find(x => x.uid === uid && x.id !== e.id);
+    if (otro) return toast(`Esa tarjeta ya es de ${otro.nombre}`);
+    const antes = e.uid; e.uid = uid; S.uidPendiente = null; S.lastScan = null; S.modal = null;
+    audit('Administración', 'ASIGNACION_TARJETA', `${e.nombre} · tarjeta ${fmtUid(uid)}${antes ? ' (sustituye a ' + fmtUid(antes) + ')' : ''}`); saveDB();
+    flash('in', 'Tarjeta asignada', e.nombre, 'Ya puede fichar con ella'); render();
+  },
+  plantilla: f => {
+    if (!/^\d{4,}$/.test(f.pin)) return toast('El PIN debe tener al menos 4 cifras');
+    iniciarRegistroReal(S.plantilla, f.pin, f.cod.trim()); S.plantilla = null; S.modal = null;
+    S.auth = { admin: true, insp: null, trab: null }; S.view = 'admin'; S.adminTab = 'empleados'; S.mes = mesActual(); render();
+    toast('Plantilla cargada. Ahora pasa cada tarjeta por el terminal para asignarla.');
   },
   justificar: f => {
     if (!f.emp) return toast('Selecciona un trabajador');
@@ -1099,14 +1132,14 @@ const FORM = {
     const uid = normUid(f.uid), nif = f.nif.trim().toUpperCase();
     const dupUid = uid && DB.empleados.find(e => e.uid === uid && e.id !== S.editEmp && e.activo);
     if (dupUid) return toast(`Ese llavero ya está asignado a ${dupUid.nombre}`);
-    if (DB.empleados.find(e => e.nif === nif && e.id !== S.editEmp)) return toast('Ya existe un empleado con ese NIF');
+    if (nif && DB.empleados.find(e => e.nif === nif && e.id !== S.editEmp)) return toast('Ya existe un empleado con ese NIF');
     const data = { nombre: f.nombre.trim(), nif, puesto: f.puesto.trim(), seccion: f.seccion, hEntM: f.hEntM, hEntT: f.hEntT, jornadaSemanal: +f.jornadaSemanal, uid, pin: f.pin.trim() };
     if (S.editEmp === 'new') { const e = { id: 'E' + String(DB.empleados.length + 1).padStart(2, '0'), ...data, activo: true, alta: new Date().toISOString() }; DB.empleados.push(e); audit('Administración', 'ALTA_EMPLEADO', `${e.nombre} · llavero ${fmtUid(uid) || '—'}`); }
     else { const e = emp(S.editEmp), cambios = Object.keys(data).filter(k => String(e[k]) !== String(data[k])); Object.assign(e, data); audit('Administración', 'EDICION_EMPLEADO', `${e.nombre} · campos: ${cambios.join(', ') || 'ninguno'}`); }
     S.editEmp = null; saveDB(); toast('Empleado guardado'); render();
   },
   empresa: f => { Object.assign(DB.empresa, f); audit('Administración', 'DATOS_EMPRESA', 'Actualizados'); saveDB(); toast('Datos guardados'); render(); },
-  config: f => { const C = DB.config; C.adminPin = f.adminPin; C.codigoInspeccion = f.codigoInspeccion; C.terminalId = f.terminalId; C.antiRebote = +f.antiRebote; C.maxDiaria = +f.maxDiaria; C.horasEnCurso = +f.horasEnCurso; C.festivos = (f.festivos || '').split(/[\s,;]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x));
+  config: f => { const C = DB.config; C.adminPin = f.adminPin; C.codigoInspeccion = f.codigoInspeccion; C.terminalId = f.terminalId; C.antiRebote = +f.antiRebote; C.maxDiaria = +f.maxDiaria; C.horasEnCurso = +f.horasEnCurso; C.horasConvenio = +f.horasConvenio || null; C.festivos = (f.festivos || '').split(/[\s,;]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x));
     audit('Administración', 'AJUSTES', 'Actualizados'); saveDB(); toast('Ajustes guardados'); render(); },
 };
 
@@ -1125,7 +1158,9 @@ document.addEventListener('change', e => {
   if (e.target.dataset.actChange === 'import') {
     const file = e.target.files[0]; if (!file) return;
     file.text().then(t => {
-      const d = JSON.parse(t); if (!d.ledger || !d.empleados) throw new Error('formato no válido');
+      const d = JSON.parse(t);
+      if (d.tipo === 'plantilla' && Array.isArray(d.empleados)) { S.plantilla = d; e.target.value = ''; return ACT.confirmarPlantilla(); }
+      if (!d.ledger || !d.empleados) throw new Error('formato no válido');
       DB = d; const v = verifyChain(DB.ledger); audit('Administración', 'IMPORTACION', `${file.name} · cadena ${v.ok ? 'íntegra' : 'ROTA en ' + v.brokenAt}`); saveDB(); render();
       toast(v.ok ? 'Copia importada: cadena íntegra' : 'Copia importada, pero la cadena está ROTA');
     }).catch(err => toast('No se pudo importar: ' + err.message));
@@ -1139,13 +1174,28 @@ setInterval(() => { if (DB.queue.length && online()) sincronizar(); }, 10000);
 /* =========================================================================
    DATOS DE DEMOSTRACIÓN (ficticios)
    ========================================================================= */
+const CONFIG_DEF = { adminPin: '1234', codigoInspeccion: 'ITSS-2026', terminalId: 'TAB-MOSTRADOR-OR', antiRebote: 30, maxDiaria: 9, horasEnCurso: 16, retencionAnios: 4, v2: true };
+
+/** Sustituye los datos de demostración por la plantilla real y empieza un registro vacío. */
+function iniciarRegistroReal(p, adminPin, codigoInspeccion) {
+  const now = new Date().toISOString();
+  DB = { version: 1, creado: now, modo: 'real', empresa: { ...p.empresa },
+    config: { ...CONFIG_DEF, ...(p.config || {}), adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
+    empleados: p.empleados.map((e, i) => { const h = horarioPorPuesto(e.puesto || ''); return { id: 'E' + pad(i + 1), nombre: e.nombre, nif: e.nif || '', puesto: e.puesto || 'Por confirmar',
+      seccion: SECCIONES.includes(e.seccion) ? e.seccion : seccionPorPuesto(e.puesto || ''), hEntM: e.hEntM ?? h[0], hEntT: e.hEntT ?? h[1], jornadaSemanal: e.jornadaSemanal || 40,
+      uid: normUid(e.uid || ''), pin: e.pin || '', activo: true, alta: now }; }),
+    ledger: [], audit: [], queue: [], ausencias: [] };
+  audit('Administración', 'INICIO_REGISTRO', `Plantilla real cargada: ${DB.empleados.length} empleados. Se descartan los datos de demostración.`);
+  saveDB();
+}
+
 function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 function randUid(r) { return '04' + Array.from({ length: 6 }, () => Math.floor(r() * 256).toString(16).padStart(2, '0')).join('').toUpperCase(); }
 function seed() {
   const r = rng(20260428), now = new Date();
   DB = { version: 1, creado: now.toISOString(),
     empresa: { razon: 'Talleres Fariñas, S.L.', cif: 'B36000000', ccc: '36 1234567 89', centro: 'Taller y concesión oficial · Vigo (Pontevedra)' },
-    config: { adminPin: '1234', codigoInspeccion: 'ITSS-2026', terminalId: 'TAB-MOSTRADOR-OR', antiRebote: 30, maxDiaria: 9, horasEnCurso: 16, retencionAnios: 4 },
+    config: { ...CONFIG_DEF }, modo: 'demo',
     empleados: [], ledger: [], audit: [], queue: [], ausencias: [] };
   const plantilla = [
     ['Manuel Fariñas Costas', 'Jefe de taller'], ['Xosé Lois Pereira Rial', 'Mecánico oficial 1.ª'], ['Brais Domínguez Vidal', 'Mecánico oficial 1.ª'],
@@ -1221,6 +1271,7 @@ if (!DB) seed();
 else migrar();
 function migrar() {
   let cambios = false;
+  if (!DB.modo) { DB.modo = 'demo'; cambios = true; }
   if (!DB.config.v2) { if (DB.config.antiRebote === 60) DB.config.antiRebote = 30; DB.config.v2 = true; cambios = true; }
   DB.empleados.forEach(e => { if (!e.seccion) { e.seccion = seccionPorPuesto(e.puesto); cambios = true; } });
   if (!DB.ausencias) { DB.ausencias = []; cambios = true; }
