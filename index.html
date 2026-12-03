@@ -1375,7 +1375,7 @@ async function descifrarPlantilla(pw) {
 function iniciarRegistroReal(p, adminPin, codigoInspeccion) {
   const now = new Date().toISOString();
   DB = { version: 1, creado: now, modo: 'real', empresa: { ...p.empresa },
-    config: { ...CONFIG_DEF, ...(p.config || {}), horasConvenioAnio: CONFIG_DEF.horasConvenioAnio, v3: true, v4: true, v5: true, v6: true, v7: true, v8: true, adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
+    config: { ...CONFIG_DEF, ...(p.config || {}), horasConvenioAnio: CONFIG_DEF.horasConvenioAnio, v3: true, v4: true, v5: true, v6: true, v7: true, v8: true, v9: true, adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
     empleados: p.empleados.map((e, i) => { const h = horarioPorPuesto(e.puesto || ''); return { id: 'E' + pad(i + 1), nombre: e.nombre, nif: e.nif || '', puesto: e.puesto || 'Por confirmar',
       seccion: SECCIONES.includes(e.seccion) ? e.seccion : seccionPorPuesto(e.puesto || ''), hEntM: e.hEntM ?? (HORARIO_SECCION[e.seccion] || h)[0], hEntT: e.hEntT ?? (HORARIO_SECCION[e.seccion] || h)[1], jornadaSemanal: e.jornadaSemanal || 40,
       uid: normUid(e.uid || ''), pin: e.pin || '', genero: e.genero || generoPorNombre(e.nombre), ficha: e.ficha !== false, activo: true, alta: now }; }),
@@ -1477,6 +1477,14 @@ function migrar() {
     DB.config.v3 = true; audit('sistema', 'CONFIGURACION', 'Horarios por sección, jornada intensiva de verano y datos de empresa según cuestionario del 02/12/2026'); cambios = true;
   }
   if (!DB.config.intensiva) { DB.config.intensiva = { ...CONFIG_DEF.intensiva }; cambios = true; }
+  if (!DB.config.v9) {   // horarios especiales del cuestionario (apartado 4), por id de la plantilla real
+    if (DB.modo === 'real') {
+      const H = { E06: ['08:00', ''], E07: ['09:00', '15:30'], E08: ['09:00', '15:30'], E09: ['09:00', '15:30'], E15: ['10:00', '15:30'] };
+      DB.empleados.forEach(e => { if (H[e.id]) [e.hEntM, e.hEntT] = H[e.id]; });
+      audit('sistema', 'CONFIGURACION', 'Horarios especiales: 1 persona de 08:00 a 16:00 continua, 3 de taller con entrada a las 09:00, 1 de ventas con entrada a las 10:00');
+    }
+    DB.config.v9 = true; cambios = true;
+  }
   if (!DB.config.v8) {   // puestos confirmados el 03/12/2026 (por id de la plantilla real)
     if (DB.modo === 'real') {
       const P = { E11: 'Personal de oficina', E12: 'Personal de oficina', E14: 'Personal de oficina', E15: 'Ventas' };
