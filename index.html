@@ -33,7 +33,9 @@ body{margin:0;background:var(--bg);color:var(--ink);font-size:15px;line-height:1
 button,input,select,textarea{font:inherit}
 header.top{display:flex;align-items:center;gap:18px;padding:10px 18px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:10px;margin-right:auto}
-.logo{width:38px;height:38px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800;letter-spacing:.5px}
+.logo{height:44px;width:auto;display:block}
+.tlogo{background:#fff;border-radius:14px;padding:10px 14px;height:96px;width:auto}
+.rep .rlogo{height:60px;float:right}
 .brand b{display:block}.brand small{color:var(--muted);font-size:12px}
 nav{display:flex;gap:4px;flex-wrap:wrap}
 nav button{border:0;background:transparent;padding:8px 12px;border-radius:8px;cursor:pointer;color:var(--muted);font-weight:600}
@@ -164,7 +166,7 @@ table.asis tr.det>td{background:#fbfcfe;padding:14px}
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="logo">TF</span><div><b>Talleres Fariñas</b><small id="modoTxt">Registro de jornada · demo</small></div></div>
+  <div class="brand"><img class="logo" id="logoImg" alt="Peugeot Fariñas"><div><b>Talleres Fariñas</b><small id="modoTxt">Registro de jornada · demo</small></div></div>
   <nav id="nav"></nav>
   <div id="status" class="row" style="gap:6px"></div>
 </header>
@@ -175,6 +177,7 @@ table.asis tr.det>td{background:#fbfcfe;padding:14px}
 
 <script>
 'use strict';
+const LOGO = 'data:image/png;base64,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';
 /* =========================================================================
    UTILIDADES
    ========================================================================= */
@@ -202,6 +205,10 @@ const toMin = h => { if (!h) return null; const [a, b] = h.split(':').map(Number
 const minDia = ts => { const d = new Date(ts); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; };
 const nivelRetraso = m => m > 20 ? 20 : m > 15 ? 15 : m > 10 ? 10 : m > 5 ? 5 : 0;
 const lvChip = (min, pre = '') => `<span class="lv lv${nivelRetraso(min)}" title="Retraso de ${min} min">${pre}+${min}'</span>`;
+const NOMBRES_M_EN_A = ['luca', 'borja', 'joshua', 'elia', 'nikita', 'andrea'];
+/** 'f' si el nombre de pila parece femenino (termina en -a, p. ej. Antía, Natalia, Sonia). Editable por empleado. */
+const generoPorNombre = n => { const p = String(n || '').trim().split(/\s+/)[0].toLowerCase(); return p.endsWith('a') && !NOMBRES_M_EN_A.includes(p) ? 'f' : 'm'; };
+const saludo = e => (e && (e.genero || generoPorNombre(e.nombre)) === 'f') ? 'Bienvenida' : 'Bienvenido';
 const byTs = (a, b) => a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0;
 
 /* SHA-256 síncrono (sin dependencias; válido también abriendo el archivo con file://) */
@@ -265,6 +272,7 @@ const S = { view: 'terminal', adminTab: 'panel', auth: { admin: false, insp: nul
   nfcCapture: null, recientes: {}, flash: null, modal: null, mes: mesActual(),
   ff: { emp: '', desde: '', hasta: '' }, inspEmp: '', inspDet: null, repEmp: '', falPer: 'mes', falAnio: String(new Date().getFullYear()), falSec: '', falEmp: '', editEmp: null, prefill: null, asisSec: '', asisEmp: null, asisNivel: '5' };
 
+const ficha = e => e.activo && e.ficha !== false;
 const esDemo = () => DB.modo !== 'real';
 const online = () => navigator.onLine && !S.simOffline;
 const emp = id => DB.empleados.find(e => e.id === id);
@@ -341,6 +349,7 @@ function fichar(uidRaw, origen) {
   S.recientes[uid] = Date.now();
   saveDB();
   feedback(tipo);
+  S.saludoTmp = saludo(e);
   flash(tipo === 'ENTRADA' ? 'in' : 'out', tipo, e.nombre, `${tipo === 'ENTRADA' ? 'Entrada' : 'Salida'} registrada a las ${fmtHoraS(rec.ts)}${online() ? '' : ' · guardado sin conexión'}`);
 }
 
@@ -456,7 +465,7 @@ function vacacionesAnio(empId, y) {
 /** Faltas de asistencia sin justificar entre dos fechas (día completo, mañana o tarde). Hoy no cuenta hasta que acabe. */
 function faltasInjustificadas(desde, hasta) {
   const hoy = dayKey(new Date()), ini = DB.config.inicioRegistro || '0000', out = [];
-  for (const e of DB.empleados) {
+  for (const e of DB.empleados.filter(x => x.ficha !== false)) {
     const dias = calcularJornadas(e.id), alta = e.alta ? dayKey(e.alta) : '0000', baja = e.baja ? dayKey(e.baja) : '9999';
     for (let k = desde > ini ? desde : ini; k <= hasta && k < hoy; k = addDias(k, 1)) {
       if (k < alta || k > baja || !esLaborable(k) || ausenciaDe(e.id, k)) continue;
@@ -477,7 +486,7 @@ function faltasInjustificadas(desde, hasta) {
 function avisosHoy() {
   const now = new Date(), k = dayKey(now), nowMin = minDia(now), out = [];
   if (!esLaborable(k)) return out;
-  for (const e of DB.empleados.filter(x => x.activo)) {
+  for (const e of DB.empleados.filter(ficha)) {
     if (ausenciaDe(e.id, k)) continue;
     const jd = calcularJornadas(e.id)[k], H = horarioDe(e, k), hM = toMin(H.m), hT = toMin(H.t);
     const pendM = DB.queue.some(q => q.empleadoId === e.id && q.tipo === 'ENTRADA' && dayKey(q.ts) === k);
@@ -525,7 +534,7 @@ function huella() { const v = verifyChain(DB.ledger); return v; }
 function informeHTML(r, actor) {
   const E = DB.empresa, v = huella();
   return `<section class="rep">
-  <h1>Registro diario de jornada</h1>
+  <img class="rlogo" src="${LOGO}" alt=""><h1>Registro diario de jornada</h1>
   <div class="sub">Art. 34.9 del Estatuto de los Trabajadores · Periodo: ${MESES[r.m-1]} de ${r.y}</div>
   <table class="meta">
     <tr><td><b>Empresa:</b> ${esc(E.razon)}</td><td><b>CIF:</b> ${esc(E.cif)}</td></tr>
@@ -569,9 +578,10 @@ function generarPDF(empIds, mes, actor) {
   empIds.forEach((id, i) => {
     if (i) doc.addPage();
     const r = informeMensual(id, mes);
+    try { doc.addImage(LOGO, 'PNG', 178, 6, 18, 23); } catch (e) {}
     doc.setFont('helvetica', 'bold'); doc.setFontSize(15); doc.text('Registro diario de jornada', 14, 16);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.text(T(`Art. 34.9 del Estatuto de los Trabajadores · Periodo: ${MESES[r.m-1]} de ${r.y}`), 14, 22);
-    doc.autoTable({ startY: 26, theme: 'grid', styles: { fontSize: 8.5, cellPadding: 1.5, textColor: 20 },
+    doc.autoTable({ startY: 31, theme: 'grid', styles: { fontSize: 8.5, cellPadding: 1.5, textColor: 20 },
       body: [[`Empresa: ${E.razon}`, `CIF: ${E.cif}`], [`Centro de trabajo: ${E.centro}`, `CCC: ${E.ccc}`], [`Trabajador/a: ${r.e.nombre}`, `NIF: ${r.e.nif}`], [`Puesto: ${r.e.puesto}`, `Jornada contratada: ${r.e.jornadaSemanal} h/semana`]].map(x => x.map(T)) });
     doc.autoTable({ startY: doc.lastAutoTable.finalY + 4, theme: 'grid', head: [['Fecha', 'Día', 'Tramos (inicio-fin)', 'Horas', 'Observaciones']],
       body: r.rows.map(x => [fmtFecha(keyToDate(x.fecha)), x.dia, x.tramos, x.min ? fmtDur(x.min) : '', x.obs].map(T)),
@@ -727,7 +737,7 @@ function feedback(tipo) {
 let flashTimer = null;
 function flash(type, title, name, sub) {
   if (sub === undefined) { sub = name; name = ''; }
-  S.flash = { type, title, name, sub };
+  S.flash = { type, title, name, sub, saludo: S.saludoTmp }; S.saludoTmp = null;
   clearTimeout(flashTimer); flashTimer = setTimeout(() => { S.flash = null; if (S.view === 'terminal') render(); }, 2500);
   if (S.view === 'terminal') render();
 }
@@ -737,6 +747,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.style.displa
 const NFC_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 8.3a5 5 0 0 1 0 7.4"/><path d="M9.5 5.8a9 9 0 0 1 0 12.4"/><path d="M13 3.3a13 13 0 0 1 0 17.4"/><circle cx="3" cy="12" r="1" fill="currentColor"/></svg>';
 
 function renderNav() {
+  const li = $('#logoImg'); if (li && !li.src) li.src = LOGO;
   $('#modoTxt').textContent = esDemo() ? 'Registro de jornada · demo' : 'Registro de jornada · en pruebas';
   const items = [['terminal', 'Terminal de fichaje'], ['trab', 'Mi registro'], ['admin', 'Administración'], ['insp', 'Inspección']];
   const logged = S.auth.admin || S.auth.insp || S.auth.trab;
@@ -766,13 +777,14 @@ function tick() {
 function vTerminal() {
   const f = S.flash;
   const tap = f ? `<div class="tap ${f.type}">
-      ${f.type === 'in' || f.type === 'out' ? `<div class="ft">${f.title === 'ENTRADA' ? 'Bienvenido' : f.title === 'SALIDA' ? 'Fichaje registrado correctamente' : esc(f.title)}</div><div class="fn">${esc(f.name)}</div>` : `<div class="fn">${esc(f.title)}</div>`}
+      ${f.type === 'in' || f.type === 'out' ? `<div class="ft">${f.title === 'ENTRADA' ? f.saludo || 'Bienvenido' : f.title === 'SALIDA' ? 'Fichaje registrado correctamente' : esc(f.title)}</div><div class="fn">${esc(f.name)}</div>` : `<div class="fn">${esc(f.title)}</div>`}
       <div class="fs">${esc(f.sub)}</div></div>`
     : `<div class="tap">${NFC_SVG}<div class="big">Acerque su tarjeta</div><small>El fichaje de entrada o salida se registra automáticamente</small></div>`;
   const nfcChip = S.nfc === 'activo' ? '<span class="chip ok"><span class="dot"></span>Lector NFC activo</span>'
     : `<span class="chip ${S.nfc === 'inactivo' ? 'warn' : 'bad'}"><span class="dot"></span>Lector NFC ${S.nfc}</span> <button class="btn s" data-act="nfc">Activar lector</button>`;
   const act = DB.empleados.filter(e => e.activo);
   return `<section class="terminal">
+    <img class="tlogo" src="${LOGO}" alt="Peugeot Fariñas">
     <div class="tclock" id="tclock"></div><div class="tdate" id="tdate"></div>
     ${tap}
     ${S.uidPendiente && Date.now() - S.uidPendiente.t < 90000 ? `<button class="btn" style="font-size:18px;padding:12px 20px" data-act="asignarTarjeta">Asignar la tarjeta ${esc(fmtUid(S.uidPendiente.uid))} a un empleado</button>` : ''}
@@ -901,7 +913,7 @@ function incidenciasPendientes(dias = 35) {
 }
 
 function aPanel() {
-  const hoy = dayKey(new Date()), presentes = DB.empleados.filter(e => e.activo && estaDentro(e.id));
+  const hoy = dayKey(new Date()), presentes = DB.empleados.filter(e => ficha(e) && estaDentro(e.id));
   const fichHoy = DB.ledger.filter(r => (r.tipo === 'ENTRADA' || r.tipo === 'SALIDA') && dayKey(r.ts) === hoy).length + DB.queue.length;
   const av = avisosHoy();
   const pend = incidenciasPendientes(), faltas = pend.filter(p => p.falta), alertas = pend.filter(p => p.alerta);
@@ -935,7 +947,7 @@ function aPanel() {
 }
 
 function presenciaSecciones(av = []) {
-  const act = DB.empleados.filter(e => e.activo), hoyK = dayKey(new Date());
+  const act = DB.empleados.filter(ficha), hoyK = dayKey(new Date());
   return `<h3 style="margin:4px 0 10px">Quién está y quién no</h3><div class="grid secs" style="margin-bottom:16px">${SECCIONES.map(sec => {
     const l = act.filter(e => e.seccion === sec), dentro = l.filter(e => estaDentro(e.id)), fuera = l.filter(e => !estaDentro(e.id));
     return `<div class="card sec" style="margin:0"><div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px"><h3 style="margin:0">${sec}</h3><span class="chip ${dentro.length ? 'ok' : ''}">${dentro.length} / ${l.length}</span></div>
@@ -946,7 +958,7 @@ function presenciaSecciones(av = []) {
 }
 
 function aAsistencia() {
-  const lista = DB.empleados.filter(e => !S.asisSec || e.seccion === S.asisSec), A = lista.map(e => asistenciaMes(e.id, S.mes)).filter(a => a.e.activo || a.diasTrab);
+  const lista = DB.empleados.filter(e => e.ficha !== false && (!S.asisSec || e.seccion === S.asisSec)), A = lista.map(e => asistenciaMes(e.id, S.mes)).filter(a => a.e.activo || a.diasTrab);
   const [y, m] = S.mes.split('-').map(Number), tot = A.reduce((s, a) => s + a.total, 0), esp = A.reduce((s, a) => s + a.esperado, 0);
   const ret = { 5: 0, 10: 0, 15: 0, 20: 0 }; A.forEach(a => Object.keys(ret).forEach(k => ret[k] += a.ret[k]));
   const nivel = +S.asisNivel, retList = A.flatMap(a => a.retrasos).filter(r => r.min > nivel).sort((a, b) => b.fecha.localeCompare(a.fecha) || b.min - a.min);
@@ -1060,6 +1072,8 @@ function aEmpleados() {
       <label class="f">Nombre y apellidos<input name="nombre" required value="${esc(ed.nombre)}"></label>
       <label class="f">NIF<input name="nif" value="${esc(ed.nif)}"></label>
       <label class="f">Puesto<input name="puesto" required value="${esc(ed.puesto)}"></label>
+      <label class="f">Saludo al fichar<select name="genero"><option value="m" ${(ed.genero || generoPorNombre(ed.nombre)) === 'm' ? 'selected' : ''}>Bienvenido</option><option value="f" ${(ed.genero || generoPorNombre(ed.nombre)) === 'f' ? 'selected' : ''}>Bienvenida</option></select></label>
+      <label class="f">¿Ficha?<select name="ficha"><option value="si" ${ed.ficha !== false ? 'selected' : ''}>Sí, debe fichar</option><option value="no" ${ed.ficha === false ? 'selected' : ''}>No (exento: no cuenta en faltas ni avisos)</option></select></label>
       <label class="f">Sección<select name="seccion">${SECCIONES.map(x => `<option ${ed.seccion === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="f">Entrada de mañana<input name="hEntM" type="time" value="${esc(ed.hEntM || '')}"></label>
       <label class="f">Entrada de tarde (vacío si jornada continua)<input name="hEntT" type="time" value="${esc(ed.hEntT || '')}"></label>
@@ -1074,7 +1088,7 @@ function aEmpleados() {
   <p class="muted small">Los empleados no se eliminan: se dan de baja para conservar su registro durante ${DB.config.retencionAnios} años.</p>
   <div class="tw"><table class="t"><thead><tr><th>Nombre</th><th>NIF</th><th>Puesto</th><th>Sección</th><th>Horario</th><th>Jornada</th><th>Tarjeta</th><th>Estado</th><th></th></tr></thead><tbody>
   ${DB.empleados.map(e => `<tr><td>${esc(e.nombre)}</td><td>${esc(e.nif)}</td><td>${esc(e.puesto)}</td><td>${esc(e.seccion)}</td><td>${e.hEntM || '—'} / ${e.hEntT || '—'}</td><td>${e.jornadaSemanal} h</td><td class="mono">${e.uid ? fmtUid(e.uid) : '<span class="tag an">sin tarjeta</span>'}</td>
-    <td>${e.activo ? (estaDentro(e.id) ? '<span class="chip ok">dentro</span>' : '<span class="chip">fuera</span>') : `<span class="tag">baja ${e.baja ? fmtFecha(e.baja) : ''}</span>`}</td>
+    <td>${e.activo && e.ficha === false ? '<span class="tag">no ficha</span>' : e.activo ? (estaDentro(e.id) ? '<span class="chip ok">dentro</span>' : '<span class="chip">fuera</span>') : `<span class="tag">baja ${e.baja ? fmtFecha(e.baja) : ''}</span>`}</td>
     <td><button class="btn s" data-act="editEmp" data-id="${e.id}">Editar</button> ${e.activo ? `<button class="btn s d" data-act="bajaEmp" data-id="${e.id}">Baja</button>` : `<button class="btn s" data-act="altaEmp" data-id="${e.id}">Reactivar</button>`}</td></tr>`).join('')}
   </tbody></table></div></div>`;
 }
@@ -1159,11 +1173,6 @@ function aEmpresa() {
     <label class="f">Jornada anual del convenio por año (AAAA:horas, separados por comas)<input name="horasConvenioAnio" value="${esc(Object.entries(C.horasConvenioAnio || {}).map(([a, h]) => a + ':' + h).join(', '))}" placeholder="2026:1760, 2027:1752"></label>
     <label class="f">Festivos propios además de los oficiales de Vigo (AAAA-MM-DD separados por comas)<textarea name="festivos" rows="2">${esc((C.festivos || []).join(', '))}</textarea></label>
     <button class="btn p">Guardar ajustes</button></form></div></div>
-  <div class="card"><h3>Balance anual de jornada (convenio)</h3><p class="muted small">Días laborables del calendario de la empresa, menos vacaciones (los puentes y el cierre de agosto se descuentan de ellas), a 8 h/día, frente a la jornada máxima anual del convenio.</p>
-    <div class="tw"><table class="t"><thead><tr><th>Año</th><th>Días laborables</th><th>Vacaciones</th><th>De ellas, cierres</th><th>Vacaciones libres</th><th>Días de trabajo</th><th>Horas</th><th>Convenio</th><th>Diferencia</th></tr></thead><tbody>
-    ${[new Date().getFullYear(), new Date().getFullYear() + 1].map(balanceAnual).map(b => `<tr><td><b>${b.y}</b></td><td>${b.lab}</td><td>${b.vac || '—'}</td><td>${b.cierre}</td><td>${b.vacLibres}</td><td>${b.trabajo}</td><td>${b.horas} h</td><td>${b.conv ? b.conv + ' h' : '—'}</td>
-      <td>${b.exceso == null ? '—' : b.exceso > 0 ? `<span class="tag an">+${b.exceso} h · ${(b.exceso / 8).toFixed(1).replace('.0', '')} días de exceso a librar</span>` : b.exceso < 0 ? `<span class="tag man">${b.exceso} h (faltan horas)</span>` : '<span class="tag in">cuadra</span>'}</td></tr>`).join('')}
-    </tbody></table></div></div>
   <div class="card"><h3>Días no laborables de los próximos 12 meses</h3><p class="muted small">Festivos oficiales de Vigo, puentes y cierres calculados con los ajustes. Los festivos locales de cada año nuevo hay que añadirlos en el código o en "festivos propios" cuando se publiquen en el DOG.</p>
     <div class="tw"><table class="t"><thead><tr><th>Fecha</th><th>Día</th><th>Motivo</th></tr></thead><tbody>${proximosNoLaborables().map(x => `<tr><td>${fmtFecha(keyToDate(x.k))}</td><td>${DIAS[keyToDate(x.k).getDay()]}</td><td>${x.fest ? `<span class="tag">${esc(x.m)}</span>` : `<span class="tag off">${esc(x.m)}</span>`}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
@@ -1306,7 +1315,7 @@ const FORM = {
     const dupUid = uid && DB.empleados.find(e => e.uid === uid && e.id !== S.editEmp && e.activo);
     if (dupUid) return toast(`Ese llavero ya está asignado a ${dupUid.nombre}`);
     if (nif && DB.empleados.find(e => e.nif === nif && e.id !== S.editEmp)) return toast('Ya existe un empleado con ese NIF');
-    const data = { nombre: f.nombre.trim(), nif, puesto: f.puesto.trim(), seccion: f.seccion, hEntM: f.hEntM, hEntT: f.hEntT, jornadaSemanal: +f.jornadaSemanal, uid, pin: f.pin.trim() };
+    const data = { nombre: f.nombre.trim(), nif, puesto: f.puesto.trim(), seccion: f.seccion, genero: f.genero, ficha: f.ficha !== 'no', hEntM: f.hEntM, hEntT: f.hEntT, jornadaSemanal: +f.jornadaSemanal, uid, pin: f.pin.trim() };
     if (S.editEmp === 'new') { const e = { id: 'E' + String(DB.empleados.length + 1).padStart(2, '0'), ...data, activo: true, alta: new Date().toISOString() }; DB.empleados.push(e); audit('Administración', 'ALTA_EMPLEADO', `${e.nombre} · llavero ${fmtUid(uid) || '—'}`); }
     else { const e = emp(S.editEmp), cambios = Object.keys(data).filter(k => String(e[k]) !== String(data[k])); Object.assign(e, data); audit('Administración', 'EDICION_EMPLEADO', `${e.nombre} · campos: ${cambios.join(', ') || 'ninguno'}`); }
     S.editEmp = null; saveDB(); toast('Empleado guardado'); render();
@@ -1349,7 +1358,7 @@ setInterval(() => { if (DB.queue.length && online()) sincronizar(); }, 10000);
 /* =========================================================================
    DATOS DE DEMOSTRACIÓN (ficticios)
    ========================================================================= */
-const CONFIG_DEF = { horasExtra: false, toleranciaExtra: 15, diasVacaciones: 24, horasConvenioAnio: { 2026: 1760, 2027: 1752 }, convenio: 'Metal sin convenio propio de Pontevedra 2026-2029 (BOP 08/07/2026)', pausaNoFichada: true, puentes: true, cierreAgosto: true, cierres: [], intensiva: { activa: true, desde: '05-15', hasta: '09-15', entrada: '08:00', salida: '16:00' }, adminPin: '1234', codigoInspeccion: 'ITSS-2026', terminalId: 'TAB-MOSTRADOR-OR', antiRebote: 30, maxDiaria: 9, horasEnCurso: 16, retencionAnios: 4, v2: true };
+const CONFIG_DEF = { horasExtra: false, toleranciaExtra: 15, diasVacaciones: null, horasConvenioAnio: { 2026: 1760, 2027: 1752 }, convenio: 'Metal sin convenio propio de Pontevedra 2026-2029 (BOP 08/07/2026)', pausaNoFichada: true, puentes: true, cierreAgosto: true, cierres: [], intensiva: { activa: true, desde: '05-15', hasta: '09-15', entrada: '08:00', salida: '16:00' }, adminPin: '1234', codigoInspeccion: 'ITSS-2026', terminalId: 'TAB-MOSTRADOR-OR', antiRebote: 30, maxDiaria: 9, horasEnCurso: 16, retencionAnios: 4, v2: true };
 
 /** Descarga plantilla.enc.json del mismo sitio y la descifra con la contraseña (PBKDF2 + AES-GCM). */
 async function descifrarPlantilla(pw) {
@@ -1366,10 +1375,10 @@ async function descifrarPlantilla(pw) {
 function iniciarRegistroReal(p, adminPin, codigoInspeccion) {
   const now = new Date().toISOString();
   DB = { version: 1, creado: now, modo: 'real', empresa: { ...p.empresa },
-    config: { ...CONFIG_DEF, ...(p.config || {}), horasConvenioAnio: CONFIG_DEF.horasConvenioAnio, v3: true, v4: true, v5: true, v6: true, adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
+    config: { ...CONFIG_DEF, ...(p.config || {}), horasConvenioAnio: CONFIG_DEF.horasConvenioAnio, v3: true, v4: true, v5: true, v6: true, v7: true, adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
     empleados: p.empleados.map((e, i) => { const h = horarioPorPuesto(e.puesto || ''); return { id: 'E' + pad(i + 1), nombre: e.nombre, nif: e.nif || '', puesto: e.puesto || 'Por confirmar',
       seccion: SECCIONES.includes(e.seccion) ? e.seccion : seccionPorPuesto(e.puesto || ''), hEntM: e.hEntM ?? (HORARIO_SECCION[e.seccion] || h)[0], hEntT: e.hEntT ?? (HORARIO_SECCION[e.seccion] || h)[1], jornadaSemanal: e.jornadaSemanal || 40,
-      uid: normUid(e.uid || ''), pin: e.pin || '', activo: true, alta: now }; }),
+      uid: normUid(e.uid || ''), pin: e.pin || '', genero: e.genero || generoPorNombre(e.nombre), ficha: e.ficha !== false, activo: true, alta: now }; }),
     ledger: [], audit: [], queue: [], ausencias: [] };
   audit('Administración', 'INICIO_REGISTRO', `Plantilla real cargada: ${DB.empleados.length} empleados. Se descartan los datos de demostración.`);
   saveDB();
@@ -1468,8 +1477,15 @@ function migrar() {
     DB.config.v3 = true; audit('sistema', 'CONFIGURACION', 'Horarios por sección, jornada intensiva de verano y datos de empresa según cuestionario del 02/12/2026'); cambios = true;
   }
   if (!DB.config.intensiva) { DB.config.intensiva = { ...CONFIG_DEF.intensiva }; cambios = true; }
+  if (!DB.config.v7) {   // acuerdos propios con la plantilla: sin tope de vacaciones del convenio; administradora exenta de fichar; saludo por género
+    DB.config.diasVacaciones = null;
+    DB.empleados.forEach(e => { if (!e.genero) e.genero = generoPorNombre(e.nombre); });
+    if (DB.modo === 'real') { const adm = DB.empleados.find(e => e.id === 'E16' && /administrador/i.test(e.puesto)); if (adm && adm.ficha === undefined) adm.ficha = false;
+      audit('sistema', 'CONFIGURACION', 'Vacaciones según acuerdo interno (sin tope del convenio), administradora exenta de fichar, saludo Bienvenido/Bienvenida'); }
+    DB.config.v7 = true; cambios = true;
+  }
   if (!DB.config.v6) {   // convenio del metal 2026-2029: 24 días laborables de vacaciones, 1760 h (2026) / 1752 h (2027), 24 y 31 dic libres
-    Object.assign(DB.config, { diasVacaciones: 24, horasConvenioAnio: { 2026: 1760, 2027: 1752 }, convenio: CONFIG_DEF.convenio, v6: true });
+    Object.assign(DB.config, { horasConvenioAnio: { 2026: 1760, 2027: 1752 }, convenio: CONFIG_DEF.convenio, v6: true });
     if (DB.modo === 'real') audit('sistema', 'CONFIGURACION', 'Convenio del metal de Pontevedra 2026-2029: 24 días laborables de vacaciones, jornada anual 1760 h (2026) y 1752 h (2027), 24 y 31 de diciembre no laborables');
     cambios = true;
   }
