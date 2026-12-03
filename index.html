@@ -76,6 +76,7 @@ table.asis tr.det>td{background:#fbfcfe;padding:14px}
 .cal .d b{font-size:13px}.cal .d .hh{font-weight:700;font-size:14px;margin:2px 0}
 .cal .d.trab{background:#eef7f2;border-color:#cfe8dc}.cal .d.falta{background:var(--bad-bg);border-color:#f0b8b0;color:var(--bad)}
 .cal .d.just{background:var(--accent-bg);border-color:#c8d6f2;color:var(--accent-2)}
+.cal .d.cierre{background:#f1eefb;color:#5b3fb5}
 .cal .d.finde,.cal .d.fest,.cal .d.fuera{background:#f6f7f8;color:#9aa1ad}.cal .d.fut{opacity:.45}.cal .d.pend{background:var(--warn-bg);color:var(--warn)}
 .cal .d.hoy{outline:2px solid var(--accent);outline-offset:1px}
 .cal .d .x{position:absolute;top:3px;right:5px;border:0;background:none;cursor:pointer;color:inherit;font-size:15px}
@@ -290,7 +291,7 @@ function calcularJornadas(empId) {
     d.tramos.push(t);
     if (t.in && t.out) {
       t.min = (new Date(t.out.ts) - new Date(t.in.ts)) / 60000; d.min += t.min;
-      if (t.min > 360) d.alertas.push(`Tramo de ${fmtDur(t.min)} h sin pausa registrada (art. 34.4 ET: descanso ≥ 15 min si supera 6 h)`);
+      if (t.min > 360 && !DB.config.pausaNoFichada) d.alertas.push(`Tramo de ${fmtDur(t.min)} h sin pausa registrada (art. 34.4 ET: descanso ≥ 15 min si supera 6 h)`);
     } else if (t.in && i === tramos.length - 1 && Date.now() - new Date(t.in.ts) < lim) t.enCurso = true;
     else if (t.in) d.inc.push('Falta fichaje de salida');
     else d.inc.push('Falta fichaje de entrada');
@@ -364,7 +365,34 @@ function anadirManual(empId, tsIso, tipo, motivo, autor) {
 /* =========================================================================
    ASISTENCIA, RETRASOS Y FALTAS (uso interno)
    ========================================================================= */
-const esFestivo = k => (DB.config.festivos || []).includes(k);
+/* Festivos oficiales en Vigo (nacionales + Galicia + locales). 2026: Decreto 46/2025 (DOG 20/06/2025) y fiestas locales DOG 30/10/2025.
+   2027: Decreto 68/2026 (DOG 02/07/2026) y fiestas locales DOG 26/10/2026. Añadir cada año los nuevos. */
+const FESTIVOS_VIGO = {
+  '2026-01-01': 'Año Nuevo', '2026-01-06': 'Reyes', '2026-03-19': 'San José', '2026-03-28': 'Reconquista (local)', '2026-04-02': 'Jueves Santo', '2026-04-03': 'Viernes Santo',
+  '2026-05-01': 'Fiesta del Trabajo', '2026-06-24': 'San Juan', '2026-07-25': 'Día Nacional de Galicia', '2026-08-15': 'Asunción', '2026-08-17': 'Festivo local de Vigo',
+  '2026-10-12': 'Fiesta Nacional', '2026-12-08': 'Inmaculada', '2026-12-25': 'Navidad',
+  '2027-01-01': 'Año Nuevo', '2027-01-06': 'Reyes', '2027-03-19': 'San José', '2027-03-25': 'Jueves Santo', '2027-03-26': 'Viernes Santo', '2027-03-29': 'Festivo local de Vigo',
+  '2027-05-01': 'Fiesta del Trabajo', '2027-05-17': 'Día de las Letras Gallegas', '2027-08-16': 'Festivo local de Vigo', '2027-10-12': 'Fiesta Nacional',
+  '2027-11-01': 'Todos los Santos', '2027-12-06': 'Constitución', '2027-12-08': 'Inmaculada', '2027-12-25': 'Navidad' };
+const nombreFestivo = k => FESTIVOS_VIGO[k] || ((DB.config.festivos || []).includes(k) ? 'Festivo de empresa' : null);
+const esFestivo = k => !!nombreFestivo(k);
+const finde = k => { const d = keyToDate(k).getDay(); return d === 0 || d === 6; };
+const addDias = (k, n) => { const d = keyToDate(k); d.setDate(d.getDate() + n); return dayKey(d); };
+/** Cierre de empresa: puentes (día laborable suelto entre días no laborables) y semana de agosto con festivo. */
+function motivoCierre(k) {
+  const C = DB.config;
+  if ((C.cierres || []).includes(k)) return 'Cierre de empresa';
+  if (finde(k) || esFestivo(k)) return null;
+  const noLab = x => finde(x) || esFestivo(x);
+  if (C.puentes && noLab(addDias(k, -1)) && noLab(addDias(k, 1))) return 'Puente';
+  if (C.cierreAgosto && k.slice(5, 7) === '08') {
+    const lunes = addDias(k, -((keyToDate(k).getDay() + 6) % 7));
+    for (let i = 0; i < 5; i++) { const x = addDias(lunes, i); if (x.slice(5, 7) === '08' && esFestivo(x)) return 'Cierre semana de agosto'; }
+  }
+  return null;
+}
+/** ¿Es un día de trabajo para la empresa? */
+const esLaborable = k => !finde(k) && !esFestivo(k) && !motivoCierre(k);
 const ausenciaDe = (empId, k) => DB.ausencias.find(a => a.empleadoId === empId && a.fecha === k);
 
 /** Horario de entrada que aplica a un empleado un día concreto (jornada intensiva de verano incluida). */
@@ -392,17 +420,17 @@ function asistenciaMes(empId, mes) {
   const ini = DB.config.inicioRegistro || '0000', alta = e.alta ? dayKey(e.alta) : '0000', baja = e.baja ? dayKey(e.baja) : '9999';
   const o = { e, mes, dias: [], total: 0, diasTrab: 0, faltas: 0, just: 0, ret: { 5: 0, 10: 0, 15: 0, 20: 0 }, nRet: 0, laborables: 0, retrasos: [] };
   for (let d = 1; d <= new Date(y, m, 0).getDate(); d++) {
-    const date = new Date(y, m - 1, d), k = dayKey(date), dow = date.getDay(), jd = dias[k], lab = dow > 0 && dow < 6 && !esFestivo(k);
+    const date = new Date(y, m - 1, d), k = dayKey(date), dow = date.getDay(), jd = dias[k], lab = esLaborable(k);
     const x = { fecha: k, d, dow, min: jd ? jd.min : 0, lab }, enPlantilla = k >= ini && k >= alta && k <= baja, aus = ausenciaDe(empId, k);
     if (lab && enPlantilla) o.laborables++;
     if (jd && jd.tramos.length) {
       x.estado = 'trab'; o.diasTrab++; o.total += jd.min; x.inc = jd.inc.length; Object.assign(x, retrasosDia(e, jd));
       [['mañana', x.m], ['tarde', x.t]].forEach(([turno, rr]) => { if (rr) { o.ret[nivelRetraso(rr.min)]++; o.nRet++; o.retrasos.push({ e, fecha: k, turno, ...rr }); } });
     }
-    else if (k > hoy) x.estado = 'fut';
+    else if (k > hoy) { x.estado = 'fut'; if (!lab) x.motivo = nombreFestivo(k) || motivoCierre(k); }
     else if (!enPlantilla) x.estado = 'fuera';
     else if (aus) { x.estado = 'just'; x.aus = aus; if (lab) o.just++; }
-    else if (!lab) x.estado = esFestivo(k) ? 'fest' : 'finde';
+    else if (!lab) { x.estado = esFestivo(k) ? 'fest' : motivoCierre(k) ? 'cierre' : 'finde'; x.motivo = nombreFestivo(k) || motivoCierre(k); }
     else if (k === hoy) x.estado = 'pend';
     else { x.estado = 'falta'; o.faltas++; }
     o.dias.push(x);
@@ -414,7 +442,7 @@ function asistenciaMes(empId, mes) {
 /** Avisos internos de puntualidad del día en curso (incluye a quien aún no ha fichado). */
 function avisosHoy() {
   const now = new Date(), k = dayKey(now), nowMin = minDia(now), out = [];
-  if (now.getDay() === 0 || now.getDay() === 6 || esFestivo(k)) return out;
+  if (!esLaborable(k)) return out;
   for (const e of DB.empleados.filter(x => x.activo)) {
     if (ausenciaDe(e.id, k)) continue;
     const jd = calcularJornadas(e.id)[k], H = horarioDe(e, k), hM = toMin(H.m), hT = toMin(H.t);
@@ -439,7 +467,7 @@ function informeMensual(empId, mes) {
   const rows = []; let total = 0, diasTrab = 0, laborables = 0, inc = 0, alertas = 0;
   for (let d = 1; d <= new Date(y, m, 0).getDate(); d++) {
     const date = new Date(y, m-1, d), k = dayKey(date), dd = dias[k], dow = date.getDay();
-    if (dow > 0 && dow < 6) laborables++;
+    if (esLaborable(k)) laborables++;
     const obs = [];
     if (dd) {
       const ms = dd.tramos.flatMap(t => [t.in, t.out]).filter(Boolean);
@@ -449,6 +477,7 @@ function informeMensual(empId, mes) {
       if (dd.min > 0 || dd.tramos.some(t => t.enCurso)) diasTrab++;
       total += dd.min;
     }
+    if (!dd && !finde(k) && !esLaborable(k)) obs.push(nombreFestivo(k) || motivoCierre(k));
     if (anulDia.has(k)) obs.push('Contiene asientos anulados (ver registro original)');
     rows.push({ fecha: k, dia: DIAS[dow], finde: dow === 0 || dow === 6,
       tramos: dd ? dd.tramos.map(t => `${t.in ? fmtHora(t.in.ts) : '¿?'}–${t.out ? fmtHora(t.out.ts) : t.enCurso ? 'en curso' : '¿?'}`).join('  ·  ') : '',
@@ -703,7 +732,7 @@ function tick() {
 function vTerminal() {
   const f = S.flash;
   const tap = f ? `<div class="tap ${f.type}">
-      ${f.type === 'in' || f.type === 'out' ? `<div class="ft">${f.title === 'ENTRADA' ? 'Bienvenido' : f.title === 'SALIDA' ? 'Gracias por tu trabajo' : esc(f.title)}</div><div class="fn">${esc(f.name)}</div>` : `<div class="fn">${esc(f.title)}</div>`}
+      ${f.type === 'in' || f.type === 'out' ? `<div class="ft">${f.title === 'ENTRADA' ? 'Bienvenido' : f.title === 'SALIDA' ? 'Fichaje registrado correctamente' : esc(f.title)}</div><div class="fn">${esc(f.name)}</div>` : `<div class="fn">${esc(f.title)}</div>`}
       <div class="fs">${esc(f.sub)}</div></div>`
     : `<div class="tap">${NFC_SVG}<div class="big">Acerque su tarjeta</div><small>El fichaje de entrada o salida se registra automáticamente</small></div>`;
   const nfcChip = S.nfc === 'activo' ? '<span class="chip ok"><span class="dot"></span>Lector NFC activo</span>'
@@ -918,14 +947,14 @@ function aAsistencia() {
 }
 function calendario(a) {
   const hoy = dayKey(new Date()), off = (a.dias[0].dow + 6) % 7;
-  const txt = { falta: 'Falta', pend: 'Hoy · sin fichar', fest: 'Festivo', fut: '', finde: '', fuera: 'Fuera de registro' };
+  const txt = { falta: 'Falta', pend: 'Hoy · sin fichar', fest: 'Festivo', cierre: 'Cierre', fut: '', finde: '', fuera: 'Fuera de registro' };
   return `<div class="calwrap"><div class="row small" style="gap:12px;margin-bottom:8px;justify-content:space-between"><b>${esc(a.e.nombre)} · entrada ${a.e.hEntM || '—'} / ${a.e.hEntT || '—'}${DB.config.intensiva?.activa ? ` · verano ${DB.config.intensiva.entrada}–${DB.config.intensiva.salida}` : ''}</b>
     <span class="row small" style="gap:10px"><span><i class="sw trab"></i>Trabajado</span><span><i class="sw falta"></i>Falta</span><span><i class="sw just"></i>Justificada</span><span><i class="sw finde"></i>Festivo / fin de semana</span></span></div>
   <div class="cal">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map(d => `<div class="h">${d}</div>`).join('')}${'<div></div>'.repeat(off)}
   ${a.dias.map(x => `<div class="d ${x.estado}${x.fecha === hoy ? ' hoy' : ''}"><b>${x.d}</b>
     ${x.estado === 'trab' ? `<div class="hh">${fmtDur(x.min)} h</div>${x.m ? lvChip(x.m.min, 'M ') : ''}${x.t ? lvChip(x.t.min, 'T ') : ''}${x.sinManana ? '<span class="tag">solo tarde</span>' : ''}${x.inc ? '<span class="tag an">olvido</span>' : ''}`
       : x.estado === 'just' ? `<div class="small">${esc(x.aus.tipo)}</div><button class="x" data-act="quitarAus" data-id="${x.aus.id}" title="Quitar justificación">×</button>`
-      : `<div class="small">${txt[x.estado]}</div>${x.estado === 'falta' ? `<button class="btn s" data-act="justificar" data-emp="${a.e.id}" data-fecha="${x.fecha}">Justificar</button>` : ''}`}</div>`).join('')}
+      : `<div class="small">${esc(x.motivo || txt[x.estado])}</div>${x.estado === 'falta' ? `<button class="btn s" data-act="justificar" data-emp="${a.e.id}" data-fecha="${x.fecha}">Justificar</button>` : ''}`}</div>`).join('')}
   </div></div>`;
 }
 
@@ -1010,6 +1039,11 @@ function aAuditoria() {
   </tbody></table></div></div>`;
 }
 
+function proximosNoLaborables() {
+  const out = []; let k = dayKey(new Date());
+  for (let i = 0; i < 366; i++, k = addDias(k, 1)) { if (finde(k) && !esFestivo(k)) continue; const f = nombreFestivo(k), c = !f && motivoCierre(k); if (f || c) out.push({ k, m: f || c, fest: !!f }); }
+  return out;
+}
 function aEmpresa() {
   const E = DB.empresa, C = DB.config;
   return `<div class="grid g2"><div class="card"><h3>Datos de la empresa</h3><form data-form="empresa" class="grid">
@@ -1031,9 +1065,16 @@ function aEmpresa() {
       <label class="f">Hasta (MM-DD)<input name="intHasta" pattern="\d{2}-\d{2}" value="${esc(C.intensiva?.hasta || '09-15')}" style="width:90px"></label>
       <label class="f">Entrada<input type="time" name="intEntrada" value="${esc(C.intensiva?.entrada || '08:00')}"></label>
       <label class="f">Salida<input type="time" name="intSalida" value="${esc(C.intensiva?.salida || '16:00')}"></label></div></fieldset>
+    <label class="f">Convenio colectivo<input name="convenio" value="${esc(C.convenio || '')}"></label>
+    <label class="small"><input type="checkbox" name="pausaNoFichada" ${C.pausaNoFichada ? 'checked' : ''}> La pausa del bocadillo no se ficha (no avisar de tramos de más de 6 h)</label>
+    <label class="small"><input type="checkbox" name="puentes" ${C.puentes ? 'checked' : ''}> Se hacen todos los puentes (día suelto entre festivos y fin de semana)</label>
+    <label class="small"><input type="checkbox" name="cierreAgosto" ${C.cierreAgosto ? 'checked' : ''}> En agosto se cierra la semana entera que coincide con los festivos</label>
+    <label class="f">Otros días de cierre de empresa (AAAA-MM-DD separados por comas)<textarea name="cierres" rows="2">${esc((C.cierres || []).join(', '))}</textarea></label>
     <label class="f">Jornada anual del convenio (horas)<input name="horasConvenio" type="number" min="0" value="${C.horasConvenio || ''}"></label>
-    <label class="f">Festivos (AAAA-MM-DD separados por comas)<textarea name="festivos" rows="2">${esc((C.festivos || []).join(', '))}</textarea></label>
-    <button class="btn p">Guardar ajustes</button></form></div></div>`;
+    <label class="f">Festivos propios además de los oficiales de Vigo (AAAA-MM-DD separados por comas)<textarea name="festivos" rows="2">${esc((C.festivos || []).join(', '))}</textarea></label>
+    <button class="btn p">Guardar ajustes</button></form></div></div>
+  <div class="card"><h3>Días no laborables de los próximos 12 meses</h3><p class="muted small">Festivos oficiales de Vigo, puentes y cierres calculados con los ajustes. Los festivos locales de cada año nuevo hay que añadirlos en el código o en "festivos propios" cuando se publiquen en el DOG.</p>
+    <div class="tw"><table class="t"><thead><tr><th>Fecha</th><th>Día</th><th>Motivo</th></tr></thead><tbody>${proximosNoLaborables().map(x => `<tr><td>${fmtFecha(keyToDate(x.k))}</td><td>${DIAS[keyToDate(x.k).getDay()]}</td><td>${x.fest ? `<span class="tag">${esc(x.m)}</span>` : `<span class="tag off">${esc(x.m)}</span>`}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
 
 /* =========================================================================
@@ -1154,7 +1195,7 @@ const FORM = {
     const hasta = f.hasta || f.desde; if (hasta < f.desde) return toast('La fecha final es anterior a la inicial');
     let n = 0;
     for (let d = keyToDate(f.desde); dayKey(d) <= hasta; d.setDate(d.getDate() + 1)) {
-      const k = dayKey(d); if (d.getDay() === 0 || d.getDay() === 6 || esFestivo(k) || ausenciaDe(f.emp, k)) continue;
+      const k = dayKey(d); if (!esLaborable(k) || ausenciaDe(f.emp, k)) continue;
       DB.ausencias.push({ id: 'A' + Date.now().toString(36) + n, empleadoId: f.emp, fecha: k, tipo: f.tipo, nota: f.nota || '', autor: 'Administración', creado: new Date().toISOString() }); n++;
     }
     audit('Administración', 'AUSENCIA_JUSTIFICADA', `${emp(f.emp).nombre} · ${fmtFecha(keyToDate(f.desde))}${hasta !== f.desde ? ' – ' + fmtFecha(keyToDate(hasta)) : ''} · ${f.tipo} · ${n} día(s) laborable(s)`);
@@ -1179,7 +1220,8 @@ const FORM = {
     S.editEmp = null; saveDB(); toast('Empleado guardado'); render();
   },
   empresa: f => { Object.assign(DB.empresa, f); audit('Administración', 'DATOS_EMPRESA', 'Actualizados'); saveDB(); toast('Datos guardados'); render(); },
-  config: f => { const C = DB.config; C.adminPin = f.adminPin; C.codigoInspeccion = f.codigoInspeccion; C.terminalId = f.terminalId; C.antiRebote = +f.antiRebote; C.maxDiaria = +f.maxDiaria; C.horasEnCurso = +f.horasEnCurso; C.horasConvenio = +f.horasConvenio || null;
+  config: f => { const C = DB.config; C.adminPin = f.adminPin; C.codigoInspeccion = f.codigoInspeccion; C.terminalId = f.terminalId; C.antiRebote = +f.antiRebote; C.maxDiaria = +f.maxDiaria; C.horasEnCurso = +f.horasEnCurso; C.horasConvenio = +f.horasConvenio || null; C.convenio = f.convenio; C.pausaNoFichada = !!f.pausaNoFichada; C.puentes = !!f.puentes; C.cierreAgosto = !!f.cierreAgosto;
+    C.cierres = (f.cierres || '').split(/[\s,;]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x));
     C.intensiva = { activa: !!f.intActiva, desde: f.intDesde, hasta: f.intHasta, entrada: f.intEntrada, salida: f.intSalida }; C.festivos = (f.festivos || '').split(/[\s,;]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x));
     audit('Administración', 'AJUSTES', 'Actualizados'); saveDB(); toast('Ajustes guardados'); render(); },
 };
@@ -1215,7 +1257,7 @@ setInterval(() => { if (DB.queue.length && online()) sincronizar(); }, 10000);
 /* =========================================================================
    DATOS DE DEMOSTRACIÓN (ficticios)
    ========================================================================= */
-const CONFIG_DEF = { intensiva: { activa: true, desde: '05-15', hasta: '09-15', entrada: '08:00', salida: '16:00' }, adminPin: '1234', codigoInspeccion: 'ITSS-2026', terminalId: 'TAB-MOSTRADOR-OR', antiRebote: 30, maxDiaria: 9, horasEnCurso: 16, retencionAnios: 4, v2: true };
+const CONFIG_DEF = { convenio: 'Industria siderometalúrgica de Pontevedra (metal)', pausaNoFichada: true, puentes: true, cierreAgosto: true, cierres: [], intensiva: { activa: true, desde: '05-15', hasta: '09-15', entrada: '08:00', salida: '16:00' }, adminPin: '1234', codigoInspeccion: 'ITSS-2026', terminalId: 'TAB-MOSTRADOR-OR', antiRebote: 30, maxDiaria: 9, horasEnCurso: 16, retencionAnios: 4, v2: true };
 
 /** Descarga plantilla.enc.json del mismo sitio y la descifra con la contraseña (PBKDF2 + AES-GCM). */
 async function descifrarPlantilla(pw) {
@@ -1232,7 +1274,7 @@ async function descifrarPlantilla(pw) {
 function iniciarRegistroReal(p, adminPin, codigoInspeccion) {
   const now = new Date().toISOString();
   DB = { version: 1, creado: now, modo: 'real', empresa: { ...p.empresa },
-    config: { ...CONFIG_DEF, ...(p.config || {}), v3: true, adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
+    config: { ...CONFIG_DEF, ...(p.config || {}), v3: true, v4: true, adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
     empleados: p.empleados.map((e, i) => { const h = horarioPorPuesto(e.puesto || ''); return { id: 'E' + pad(i + 1), nombre: e.nombre, nif: e.nif || '', puesto: e.puesto || 'Por confirmar',
       seccion: SECCIONES.includes(e.seccion) ? e.seccion : seccionPorPuesto(e.puesto || ''), hEntM: e.hEntM ?? (HORARIO_SECCION[e.seccion] || h)[0], hEntT: e.hEntT ?? (HORARIO_SECCION[e.seccion] || h)[1], jornadaSemanal: e.jornadaSemanal || 40,
       uid: normUid(e.uid || ''), pin: e.pin || '', activo: true, alta: now }; }),
@@ -1334,6 +1376,11 @@ function migrar() {
     DB.config.v3 = true; audit('sistema', 'CONFIGURACION', 'Horarios por sección, jornada intensiva de verano y datos de empresa según cuestionario del 02/12/2026'); cambios = true;
   }
   if (!DB.config.intensiva) { DB.config.intensiva = { ...CONFIG_DEF.intensiva }; cambios = true; }
+  if (!DB.config.v4) {   // calendario de Vigo, puentes, cierre de agosto, pausa sin fichar, convenio del metal
+    Object.assign(DB.config, { convenio: CONFIG_DEF.convenio, pausaNoFichada: true, puentes: true, cierreAgosto: true, cierres: DB.config.cierres || [], v4: true });
+    if (DB.modo === 'real') audit('sistema', 'CONFIGURACION', 'Calendario laboral de Vigo 2026-2027, puentes, cierre de la semana de agosto, pausa del bocadillo sin fichar y convenio del metal');
+    cambios = true;
+  }
   if (!DB.config.v2) { if (DB.config.antiRebote === 60) DB.config.antiRebote = 30; DB.config.v2 = true; cambios = true; }
   DB.empleados.forEach(e => { if (!e.seccion) { e.seccion = seccionPorPuesto(e.puesto); cambios = true; } });
   if (!DB.ausencias) { DB.ausencias = []; cambios = true; }
