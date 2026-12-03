@@ -263,7 +263,7 @@ function audit(actor, accion, detalle) { appendChained(DB.audit, { actor, accion
    ========================================================================= */
 const S = { view: 'terminal', adminTab: 'panel', auth: { admin: false, insp: null, trab: null }, simOffline: false, nfc: 'inactivo',
   nfcCapture: null, recientes: {}, flash: null, modal: null, mes: mesActual(),
-  ff: { emp: '', desde: '', hasta: '' }, inspEmp: '', inspDet: null, repEmp: '', editEmp: null, prefill: null, asisSec: '', asisEmp: null, asisNivel: '5' };
+  ff: { emp: '', desde: '', hasta: '' }, inspEmp: '', inspDet: null, repEmp: '', falPer: 'mes', falAnio: String(new Date().getFullYear()), falSec: '', falEmp: '', editEmp: null, prefill: null, asisSec: '', asisEmp: null, asisNivel: '5' };
 
 const esDemo = () => DB.modo !== 'real';
 const online = () => navigator.onLine && !S.simOffline;
@@ -377,7 +377,8 @@ const FESTIVOS_VIGO = {
   '2027-01-01': 'Año Nuevo', '2027-01-06': 'Reyes', '2027-03-19': 'San José', '2027-03-25': 'Jueves Santo', '2027-03-26': 'Viernes Santo', '2027-03-29': 'Festivo local de Vigo',
   '2027-05-01': 'Fiesta del Trabajo', '2027-05-17': 'Día de las Letras Gallegas', '2027-08-16': 'Festivo local de Vigo', '2027-10-12': 'Fiesta Nacional',
   '2027-11-01': 'Todos los Santos', '2027-12-06': 'Constitución', '2027-12-08': 'Inmaculada', '2027-12-25': 'Navidad' };
-const nombreFestivo = k => FESTIVOS_VIGO[k] || ((DB.config.festivos || []).includes(k) ? 'Festivo de empresa' : null);
+const LIBRES_CONVENIO = { '12-24': 'Nochebuena (convenio del metal)', '12-31': 'Nochevieja (convenio del metal)' };
+const nombreFestivo = k => FESTIVOS_VIGO[k] || LIBRES_CONVENIO[k.slice(5)] || ((DB.config.festivos || []).includes(k) ? 'Festivo de empresa' : null);
 const esFestivo = k => !!nombreFestivo(k);
 const finde = k => { const d = keyToDate(k).getDay(); return d === 0 || d === 6; };
 const addDias = (k, n) => { const d = keyToDate(k); d.setDate(d.getDate() + n); return dayKey(d); };
@@ -450,6 +451,26 @@ function vacacionesAnio(empId, y) {
   for (; k.startsWith(String(y)); k = addDias(k, 1)) if (k >= alta && k >= ini && k <= baja && !finde(k) && !esFestivo(k) && motivoCierre(k)) cierre++;
   const pedidas = DB.ausencias.filter(a => a.empleadoId === empId && a.fecha.startsWith(String(y)) && /^Vacaciones/.test(a.tipo)).length;
   return { cierre, pedidas, total: cierre + pedidas, derecho: DB.config.diasVacaciones || null };
+}
+
+/** Faltas de asistencia sin justificar entre dos fechas (día completo, mañana o tarde). Hoy no cuenta hasta que acabe. */
+function faltasInjustificadas(desde, hasta) {
+  const hoy = dayKey(new Date()), ini = DB.config.inicioRegistro || '0000', out = [];
+  for (const e of DB.empleados) {
+    const dias = calcularJornadas(e.id), alta = e.alta ? dayKey(e.alta) : '0000', baja = e.baja ? dayKey(e.baja) : '9999';
+    for (let k = desde > ini ? desde : ini; k <= hasta && k < hoy; k = addDias(k, 1)) {
+      if (k < alta || k > baja || !esLaborable(k) || ausenciaDe(e.id, k)) continue;
+      const jd = dias[k];
+      if (!jd || !jd.tramos.length) { out.push({ e, fecha: k, tipo: 'Día completo', det: 'Sin ningún fichaje' }); continue; }
+      const H = horarioDe(e, k), r = retrasosDia(e, jd), ins = jd.tramos.map(t => t.in).filter(Boolean).sort(byTs);
+      if (r.sinManana) out.push({ e, fecha: k, tipo: 'Mañana', det: `Primera entrada a las ${fmtHora(ins[0].ts)}` });
+      else if (H.t) {
+        const hT = toMin(H.t), tarde = jd.tramos.some(t => (t.in && minDia(t.in.ts) >= hT - 60) || (t.out && minDia(t.out.ts) >= hT + 60));
+        if (!tarde) { const outs = jd.tramos.map(t => t.out).filter(Boolean).sort(byTs); out.push({ e, fecha: k, tipo: 'Tarde', det: outs.length ? `Última salida a las ${fmtHora(outs[outs.length - 1].ts)}` : 'No volvió por la tarde' }); }
+      }
+    }
+  }
+  return out.sort((a, b) => b.fecha.localeCompare(a.fecha) || a.e.nombre.localeCompare(b.e.nombre));
 }
 
 /** Avisos internos de puntualidad del día en curso (incluye a quien aún no ha fichado). */
@@ -860,9 +881,9 @@ function vAdmin() {
     <form data-form="loginAdmin" class="grid"><label class="f">Usuario<input name="usuario" value="Administración" required></label>
     <label class="f">PIN de administración<input name="pin" type="password" required inputmode="numeric" autofocus></label><button class="btn p">Entrar</button></form>
     ${esDemo() ? '<div class="hint">Demo: PIN <b>1234</b>.</div>' : ''}</div>`;
-  const nAv = avisosHoy().length;
-  const tabs = [['panel', `Panel${nAv ? ` <span class="badge">${nAv}</span>` : ''}`], ['asistencia', 'Horas y asistencia'], ['fichajes', 'Fichajes y correcciones'], ['empleados', 'Empleados y tarjetas'], ['informes', 'Informes'], ['auditoria', 'Integridad y auditoría'], ['empresa', 'Empresa y ajustes']];
-  const body = { panel: aPanel, asistencia: aAsistencia, fichajes: aFichajes, empleados: aEmpleados, informes: aInformes, auditoria: aAuditoria, empresa: aEmpresa }[S.adminTab]();
+  const nAv = avisosHoy().length, nFal = faltasInjustificadas(dayKey(Date.now() - 30 * 864e5), dayKey(new Date())).length;
+  const tabs = [['panel', `Panel${nAv ? ` <span class="badge">${nAv}</span>` : ''}`], ['asistencia', 'Horas y asistencia'], ['faltas', `Faltas injustificadas${nFal ? ` <span class="badge">${nFal}</span>` : ''}`], ['fichajes', 'Fichajes y correcciones'], ['empleados', 'Empleados y tarjetas'], ['informes', 'Informes'], ['auditoria', 'Integridad y auditoría'], ['empresa', 'Empresa y ajustes']];
+  const body = { panel: aPanel, asistencia: aAsistencia, faltas: aFaltas, fichajes: aFichajes, empleados: aEmpleados, informes: aInformes, auditoria: aAuditoria, empresa: aEmpresa }[S.adminTab]();
   return `<div class="tabs">${tabs.map(([k, l]) => `<button class="${S.adminTab === k ? 'on' : ''}" data-act="tab" data-t="${k}">${l}</button>`).join('')}</div>${body}`;
 }
 
@@ -959,6 +980,46 @@ function aAsistencia() {
     ${retList.map(r => `<tr><td>${fmtFecha(keyToDate(r.fecha))} <span class="muted">${DIAS[keyToDate(r.fecha).getDay()]}</span></td><td>${esc(r.e.nombre)}</td><td class="muted">${esc(r.e.seccion)}</td><td>${r.turno}</td><td>${r.prev || ''}</td><td>${fmtHora(r.ts)}</td><td>${lvChip(r.min)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Sin retrasos en este nivel.</td></tr>'}
     </tbody></table></div></div>`;
 }
+function rangoFaltas() { if (S.falPer === 'anio') return [`${S.falAnio}-01-01`, `${S.falAnio}-12-31`, `año ${S.falAnio}`];
+  const [y, m] = S.mes.split('-').map(Number); return [`${S.mes}-01`, dayKey(new Date(y, m, 0)), `${MESES[m - 1]} ${y}`]; }
+function aFaltas() {
+  const [desde, hasta, txt] = rangoFaltas();
+  const L = faltasInjustificadas(desde, hasta).filter(f => (!S.falSec || f.e.seccion === S.falSec) && (!S.falEmp || f.e.id === S.falEmp));
+  const porEmp = {}; L.forEach(f => { const x = porEmp[f.e.id] ??= { e: f.e, dia: 0, man: 0, tar: 0, ult: f.fecha }; if (f.tipo === 'Día completo') x.dia++; else if (f.tipo === 'Mañana') x.man++; else x.tar++; });
+  const res = Object.values(porEmp).sort((a, b) => (b.dia + b.man + b.tar) - (a.dia + a.man + a.tar));
+  const anios = [...new Set([new Date().getFullYear(), ...DB.ledger.map(r => new Date(r.ts).getFullYear())])].sort((a, b) => b - a);
+  const nDia = L.filter(f => f.tipo === 'Día completo').length;
+  return `<div class="card"><div class="row" style="justify-content:space-between">
+    <div><h3>Faltas injustificadas · ${txt}</h3><p class="muted small" style="margin:0">Días laborables sin fichar (o sin mañana / sin tarde) y sin ausencia justificada. No incluye festivos, puentes, cierres ni el día de hoy. Uso interno de administración.</p></div>
+    <div class="row"><label class="f">Periodo<select data-bind="falPer"><option value="mes" ${S.falPer === 'mes' ? 'selected' : ''}>Mes</option><option value="anio" ${S.falPer === 'anio' ? 'selected' : ''}>Año completo</option></select></label>
+      ${S.falPer === 'mes' ? `<label class="f">Mes<input type="month" data-bind="mes" value="${S.mes}"></label>` : `<label class="f">Año<select data-bind="falAnio">${anios.map(a => `<option ${String(a) === S.falAnio ? 'selected' : ''}>${a}</option>`).join('')}</select></label>`}
+      <label class="f">Sección<select data-bind="falSec"><option value="">Todas</option>${SECCIONES.map(x => `<option ${S.falSec === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+      <label class="f">Trabajador/a<select data-bind="falEmp"><option value="">Todos</option>${optsEmp(S.falEmp, true)}</select></label>
+      <button class="btn p" data-act="xlsFaltas">Excel</button></div></div></div>
+  <div class="grid g4" style="margin-bottom:16px">
+    <div class="kpi ${L.length ? 'bad' : 'ok'}"><div class="l">Faltas sin justificar</div><div class="v">${L.length}</div></div>
+    <div class="kpi"><div class="l">Días completos</div><div class="v">${nDia}</div></div>
+    <div class="kpi"><div class="l">Medias jornadas</div><div class="v">${L.length - nDia}</div><div class="muted small">sin mañana o sin tarde</div></div>
+    <div class="kpi"><div class="l">Personas afectadas</div><div class="v">${res.length}</div></div>
+  </div>
+  ${res.length ? `<div class="card"><h3>Resumen por trabajador</h3><div class="tw"><table class="t"><thead><tr><th>Trabajador/a</th><th>Sección</th><th>Días completos</th><th>Sin mañana</th><th>Sin tarde</th><th>Total</th><th>Última</th></tr></thead><tbody>
+    ${res.map(x => `<tr><td><b>${esc(x.e.nombre)}</b></td><td class="muted">${esc(x.e.seccion)}</td><td>${x.dia || '<span class="muted">0</span>'}</td><td>${x.man || '<span class="muted">0</span>'}</td><td>${x.tar || '<span class="muted">0</span>'}</td><td><span class="tag an">${x.dia + x.man + x.tar}</span></td><td>${fmtFecha(keyToDate(x.ult))}</td></tr>`).join('')}
+    </tbody></table></div></div>` : ''}
+  <div class="card"><h3>Detalle (${L.length})</h3><div class="tw"><table class="t"><thead><tr><th>Fecha</th><th>Trabajador/a</th><th>Sección</th><th>Falta</th><th>Detalle</th><th></th></tr></thead><tbody>
+    ${L.map(f => `<tr><td>${fmtFecha(keyToDate(f.fecha))} <span class="muted">${DIAS[keyToDate(f.fecha).getDay()]}</span></td><td>${esc(f.e.nombre)}</td><td class="muted">${esc(f.e.seccion)}</td>
+      <td><span class="tag ${f.tipo === 'Día completo' ? 'an' : 'man'}">${f.tipo}</span></td><td class="small">${esc(f.det)}</td>
+      <td><button class="btn s" data-act="justificar" data-emp="${f.e.id}" data-fecha="${f.fecha}">Justificar</button></td></tr>`).join('') || '<tr><td colspan="6" class="muted">No hay faltas injustificadas en este periodo.</td></tr>'}
+  </tbody></table></div></div>`;
+}
+function exportarFaltas() {
+  const [desde, hasta, txt] = rangoFaltas(), H = v => ({ v, s: 2 });
+  const L = faltasInjustificadas(desde, hasta).filter(f => (!S.falSec || f.e.seccion === S.falSec) && (!S.falEmp || f.e.id === S.falEmp)).reverse();
+  descargar(xlsx([{ name: 'Faltas injustificadas', cols: [12, 6, 30, 20, 14, 34], rows: [[{ v: `Faltas injustificadas · ${txt} (uso interno)`, s: 3 }], [DB.empresa.razon], [],
+    [H('Fecha'), H('Día'), H('Trabajador/a'), H('Sección'), H('Falta'), H('Detalle')],
+    ...L.map(f => [fmtFecha(keyToDate(f.fecha)), DIAS[keyToDate(f.fecha).getDay()], f.e.nombre, f.e.seccion, f.tipo, f.det])] }]),
+    `faltas_injustificadas_${S.falPer === 'anio' ? S.falAnio : S.mes}.xlsx`).then(ok => { if (ok) { audit('Administración', 'EXPORTACION_FALTAS', txt); saveDB(); } });
+}
+
 function calendario(a) {
   const hoy = dayKey(new Date()), off = (a.dias[0].dow + 6) % 7;
   const txt = { falta: 'Falta', pend: 'Hoy · sin fichar', fest: 'Festivo', cierre: 'Cierre', fut: '', finde: '', fuera: 'Fuera de registro' };
@@ -1053,6 +1114,14 @@ function aAuditoria() {
   </tbody></table></div></div>`;
 }
 
+/** Balance anual: horas que salen del calendario de la empresa frente a las horas máximas del convenio. */
+function balanceAnual(y) {
+  let lab = 0, cierre = 0;
+  for (let k = `${y}-01-01`; k.startsWith(String(y)); k = addDias(k, 1)) { if (finde(k) || esFestivo(k)) continue; lab++; if (motivoCierre(k)) cierre++; }
+  const vac = DB.config.diasVacaciones || 0, conv = (DB.config.horasConvenioAnio || {})[y] || DB.config.horasConvenio || null;
+  const trabajo = lab - Math.max(vac, cierre), horas = trabajo * 8;
+  return { y, lab, cierre, vac, vacLibres: Math.max(0, vac - cierre), trabajo, horas, conv, exceso: conv ? horas - conv : null };
+}
 function proximosNoLaborables() {
   const out = []; let k = dayKey(new Date());
   for (let i = 0; i < 366; i++, k = addDias(k, 1)) { if (finde(k) && !esFestivo(k)) continue; const f = nombreFestivo(k), c = !f && motivoCierre(k); if (f || c) out.push({ k, m: f || c, fest: !!f }); }
@@ -1087,9 +1156,14 @@ function aEmpresa() {
     <label class="small"><input type="checkbox" name="puentes" ${C.puentes ? 'checked' : ''}> Se hacen todos los puentes (día suelto entre festivos y fin de semana; cuenta como vacaciones)</label>
     <label class="small"><input type="checkbox" name="cierreAgosto" ${C.cierreAgosto ? 'checked' : ''}> En agosto se cierra la semana entera que coincide con los festivos (cuenta como vacaciones)</label>
     <label class="f">Otros días de cierre de empresa (AAAA-MM-DD separados por comas)<textarea name="cierres" rows="2">${esc((C.cierres || []).join(', '))}</textarea></label>
-    <label class="f">Jornada anual del convenio (horas)<input name="horasConvenio" type="number" min="0" value="${C.horasConvenio || ''}"></label>
+    <label class="f">Jornada anual del convenio por año (AAAA:horas, separados por comas)<input name="horasConvenioAnio" value="${esc(Object.entries(C.horasConvenioAnio || {}).map(([a, h]) => a + ':' + h).join(', '))}" placeholder="2026:1760, 2027:1752"></label>
     <label class="f">Festivos propios además de los oficiales de Vigo (AAAA-MM-DD separados por comas)<textarea name="festivos" rows="2">${esc((C.festivos || []).join(', '))}</textarea></label>
     <button class="btn p">Guardar ajustes</button></form></div></div>
+  <div class="card"><h3>Balance anual de jornada (convenio)</h3><p class="muted small">Días laborables del calendario de la empresa, menos vacaciones (los puentes y el cierre de agosto se descuentan de ellas), a 8 h/día, frente a la jornada máxima anual del convenio.</p>
+    <div class="tw"><table class="t"><thead><tr><th>Año</th><th>Días laborables</th><th>Vacaciones</th><th>De ellas, cierres</th><th>Vacaciones libres</th><th>Días de trabajo</th><th>Horas</th><th>Convenio</th><th>Diferencia</th></tr></thead><tbody>
+    ${[new Date().getFullYear(), new Date().getFullYear() + 1].map(balanceAnual).map(b => `<tr><td><b>${b.y}</b></td><td>${b.lab}</td><td>${b.vac || '—'}</td><td>${b.cierre}</td><td>${b.vacLibres}</td><td>${b.trabajo}</td><td>${b.horas} h</td><td>${b.conv ? b.conv + ' h' : '—'}</td>
+      <td>${b.exceso == null ? '—' : b.exceso > 0 ? `<span class="tag an">+${b.exceso} h · ${(b.exceso / 8).toFixed(1).replace('.0', '')} días de exceso a librar</span>` : b.exceso < 0 ? `<span class="tag man">${b.exceso} h (faltan horas)</span>` : '<span class="tag in">cuadra</span>'}</td></tr>`).join('')}
+    </tbody></table></div></div>
   <div class="card"><h3>Días no laborables de los próximos 12 meses</h3><p class="muted small">Festivos oficiales de Vigo, puentes y cierres calculados con los ajustes. Los festivos locales de cada año nuevo hay que añadirlos en el código o en "festivos propios" cuando se publiquen en el DOG.</p>
     <div class="tw"><table class="t"><thead><tr><th>Fecha</th><th>Día</th><th>Motivo</th></tr></thead><tbody>${proximosNoLaborables().map(x => `<tr><td>${fmtFecha(keyToDate(x.k))}</td><td>${DIAS[keyToDate(x.k).getDay()]}</td><td>${x.fest ? `<span class="tag">${esc(x.m)}</span>` : `<span class="tag off">${esc(x.m)}</span>`}</td></tr>`).join('')}</tbody></table></div></div>`;
 }
@@ -1148,6 +1222,7 @@ const ACT = {
   quitarAus: d => { const i = DB.ausencias.findIndex(a => a.id === d.id); if (i < 0) return; const a = DB.ausencias[i]; DB.ausencias.splice(i, 1);
     audit('Administración', 'AUSENCIA_ELIMINADA', `${emp(a.empleadoId).nombre} · ${fmtFecha(keyToDate(a.fecha))} · ${a.tipo}`); saveDB(); render(); },
   xlsAsis: () => exportarAsistencia(),
+  xlsFaltas: () => exportarFaltas(),
   newEmp: () => { S.editEmp = 'new'; render(); },
   editEmp: d => { S.editEmp = d.id; render(); },
   cancelEmp: () => { S.editEmp = null; render(); },
@@ -1237,7 +1312,7 @@ const FORM = {
     S.editEmp = null; saveDB(); toast('Empleado guardado'); render();
   },
   empresa: f => { Object.assign(DB.empresa, f); audit('Administración', 'DATOS_EMPRESA', 'Actualizados'); saveDB(); toast('Datos guardados'); render(); },
-  config: f => { const C = DB.config; C.adminPin = f.adminPin; C.codigoInspeccion = f.codigoInspeccion; C.terminalId = f.terminalId; C.antiRebote = +f.antiRebote; C.maxDiaria = +f.maxDiaria; C.horasEnCurso = +f.horasEnCurso; C.horasConvenio = +f.horasConvenio || null; C.convenio = f.convenio; C.pausaNoFichada = !!f.pausaNoFichada; C.puentes = !!f.puentes; C.cierreAgosto = !!f.cierreAgosto; C.horasExtra = !!f.horasExtra; C.toleranciaExtra = +f.toleranciaExtra || 0; C.diasVacaciones = +f.diasVacaciones || null;
+  config: f => { const C = DB.config; C.adminPin = f.adminPin; C.codigoInspeccion = f.codigoInspeccion; C.terminalId = f.terminalId; C.antiRebote = +f.antiRebote; C.maxDiaria = +f.maxDiaria; C.horasEnCurso = +f.horasEnCurso; C.horasConvenioAnio = Object.fromEntries((f.horasConvenioAnio || '').split(/[\s,;]+/).map(x => x.split(':')).filter(x => /^\d{4}$/.test(x[0]) && +x[1] > 0).map(x => [x[0], +x[1]])); C.convenio = f.convenio; C.pausaNoFichada = !!f.pausaNoFichada; C.puentes = !!f.puentes; C.cierreAgosto = !!f.cierreAgosto; C.horasExtra = !!f.horasExtra; C.toleranciaExtra = +f.toleranciaExtra || 0; C.diasVacaciones = +f.diasVacaciones || null;
     C.cierres = (f.cierres || '').split(/[\s,;]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x));
     C.intensiva = { activa: !!f.intActiva, desde: f.intDesde, hasta: f.intHasta, entrada: f.intEntrada, salida: f.intSalida }; C.festivos = (f.festivos || '').split(/[\s,;]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x));
     audit('Administración', 'AJUSTES', 'Actualizados'); saveDB(); toast('Ajustes guardados'); render(); },
@@ -1274,7 +1349,7 @@ setInterval(() => { if (DB.queue.length && online()) sincronizar(); }, 10000);
 /* =========================================================================
    DATOS DE DEMOSTRACIÓN (ficticios)
    ========================================================================= */
-const CONFIG_DEF = { horasExtra: false, toleranciaExtra: 15, diasVacaciones: null, convenio: 'Industria siderometalúrgica de Pontevedra (metal)', pausaNoFichada: true, puentes: true, cierreAgosto: true, cierres: [], intensiva: { activa: true, desde: '05-15', hasta: '09-15', entrada: '08:00', salida: '16:00' }, adminPin: '1234', codigoInspeccion: 'ITSS-2026', terminalId: 'TAB-MOSTRADOR-OR', antiRebote: 30, maxDiaria: 9, horasEnCurso: 16, retencionAnios: 4, v2: true };
+const CONFIG_DEF = { horasExtra: false, toleranciaExtra: 15, diasVacaciones: 24, horasConvenioAnio: { 2026: 1760, 2027: 1752 }, convenio: 'Metal sin convenio propio de Pontevedra 2026-2029 (BOP 08/07/2026)', pausaNoFichada: true, puentes: true, cierreAgosto: true, cierres: [], intensiva: { activa: true, desde: '05-15', hasta: '09-15', entrada: '08:00', salida: '16:00' }, adminPin: '1234', codigoInspeccion: 'ITSS-2026', terminalId: 'TAB-MOSTRADOR-OR', antiRebote: 30, maxDiaria: 9, horasEnCurso: 16, retencionAnios: 4, v2: true };
 
 /** Descarga plantilla.enc.json del mismo sitio y la descifra con la contraseña (PBKDF2 + AES-GCM). */
 async function descifrarPlantilla(pw) {
@@ -1291,7 +1366,7 @@ async function descifrarPlantilla(pw) {
 function iniciarRegistroReal(p, adminPin, codigoInspeccion) {
   const now = new Date().toISOString();
   DB = { version: 1, creado: now, modo: 'real', empresa: { ...p.empresa },
-    config: { ...CONFIG_DEF, ...(p.config || {}), v3: true, v4: true, v5: true, adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
+    config: { ...CONFIG_DEF, ...(p.config || {}), horasConvenioAnio: CONFIG_DEF.horasConvenioAnio, v3: true, v4: true, v5: true, v6: true, adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
     empleados: p.empleados.map((e, i) => { const h = horarioPorPuesto(e.puesto || ''); return { id: 'E' + pad(i + 1), nombre: e.nombre, nif: e.nif || '', puesto: e.puesto || 'Por confirmar',
       seccion: SECCIONES.includes(e.seccion) ? e.seccion : seccionPorPuesto(e.puesto || ''), hEntM: e.hEntM ?? (HORARIO_SECCION[e.seccion] || h)[0], hEntT: e.hEntT ?? (HORARIO_SECCION[e.seccion] || h)[1], jornadaSemanal: e.jornadaSemanal || 40,
       uid: normUid(e.uid || ''), pin: e.pin || '', activo: true, alta: now }; }),
@@ -1393,6 +1468,11 @@ function migrar() {
     DB.config.v3 = true; audit('sistema', 'CONFIGURACION', 'Horarios por sección, jornada intensiva de verano y datos de empresa según cuestionario del 02/12/2026'); cambios = true;
   }
   if (!DB.config.intensiva) { DB.config.intensiva = { ...CONFIG_DEF.intensiva }; cambios = true; }
+  if (!DB.config.v6) {   // convenio del metal 2026-2029: 24 días laborables de vacaciones, 1760 h (2026) / 1752 h (2027), 24 y 31 dic libres
+    Object.assign(DB.config, { diasVacaciones: 24, horasConvenioAnio: { 2026: 1760, 2027: 1752 }, convenio: CONFIG_DEF.convenio, v6: true });
+    if (DB.modo === 'real') audit('sistema', 'CONFIGURACION', 'Convenio del metal de Pontevedra 2026-2029: 24 días laborables de vacaciones, jornada anual 1760 h (2026) y 1752 h (2027), 24 y 31 de diciembre no laborables');
+    cambios = true;
+  }
   if (!DB.config.v5 && DB.config.v4) {
     Object.assign(DB.config, { horasExtra: false, toleranciaExtra: 15, v5: true });
     if (DB.modo === 'real') audit('sistema', 'CONFIGURACION', 'Sin horas extra (aviso al superar la jornada diaria), puentes y cierre de agosto como vacaciones, aviso de fichajes en días no laborables');
