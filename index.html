@@ -1375,7 +1375,7 @@ async function descifrarPlantilla(pw) {
 function iniciarRegistroReal(p, adminPin, codigoInspeccion) {
   const now = new Date().toISOString();
   DB = { version: 1, creado: now, modo: 'real', empresa: { ...p.empresa },
-    config: { ...CONFIG_DEF, ...(p.config || {}), horasConvenioAnio: CONFIG_DEF.horasConvenioAnio, v3: true, v4: true, v5: true, v6: true, v7: true, v8: true, v9: true, adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
+    config: { ...CONFIG_DEF, ...(p.config || {}), horasConvenioAnio: CONFIG_DEF.horasConvenioAnio, v3: true, v4: true, v5: true, v6: true, v7: true, v8: true, v9: true, v10: true, adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
     empleados: p.empleados.map((e, i) => { const h = horarioPorPuesto(e.puesto || ''); return { id: 'E' + pad(i + 1), nombre: e.nombre, nif: e.nif || '', puesto: e.puesto || 'Por confirmar',
       seccion: SECCIONES.includes(e.seccion) ? e.seccion : seccionPorPuesto(e.puesto || ''), hEntM: e.hEntM ?? (HORARIO_SECCION[e.seccion] || h)[0], hEntT: e.hEntT ?? (HORARIO_SECCION[e.seccion] || h)[1], jornadaSemanal: e.jornadaSemanal || 40,
       uid: normUid(e.uid || ''), pin: e.pin || '', genero: e.genero || generoPorNombre(e.nombre), ficha: e.ficha !== false, activo: true, alta: now }; }),
@@ -1477,6 +1477,14 @@ function migrar() {
     DB.config.v3 = true; audit('sistema', 'CONFIGURACION', 'Horarios por sección, jornada intensiva de verano y datos de empresa según cuestionario del 02/12/2026'); cambios = true;
   }
   if (!DB.config.intensiva) { DB.config.intensiva = { ...CONFIG_DEF.intensiva }; cambios = true; }
+  if (!DB.config.v10) {   // corrección: la jornada continua 08:00-16:00 es de otra persona (E03), no de E06
+    if (DB.modo === 'real') {
+      const f = emp('E06'); if (f && f.hEntT === '') { f.hEntM = '08:00'; f.hEntT = '15:30'; }
+      const r = emp('E03'); if (r) { r.hEntM = '08:00'; r.hEntT = ''; }
+      audit('sistema', 'CONFIGURACION', 'Corrección de horarios especiales: la jornada continua 08:00-16:00 se asigna a la persona correcta');
+    }
+    DB.config.v10 = true; cambios = true;
+  }
   if (!DB.config.v9) {   // horarios especiales del cuestionario (apartado 4), por id de la plantilla real
     if (DB.modo === 'real') {
       const H = { E06: ['08:00', ''], E07: ['09:00', '15:30'], E08: ['09:00', '15:30'], E09: ['09:00', '15:30'], E15: ['10:00', '15:30'] };
