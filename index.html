@@ -406,7 +406,9 @@ function motivoCierre(k) {
 }
 /** ¿Es un día de trabajo para la empresa? */
 const esLaborable = k => !finde(k) && !esFestivo(k) && !motivoCierre(k);
-const ausenciaDe = (empId, k) => DB.ausencias.find(a => a.empleadoId === empId && a.fecha === k);
+const ausenciaDe = (empId, k) => DB.ausencias.find(a => a.empleadoId === empId && a.fecha === k) || bajaIT(empId, k);
+/** Baja médica (IT) de duración abierta: cubre todos los días desde bajaDesde hasta el alta (bajaHasta) o indefinidamente. */
+function bajaIT(empId, k) { const e = emp(empId); if (!e || !e.bajaDesde || k < e.bajaDesde || (e.bajaHasta && k > e.bajaHasta)) return null; return { tipo: 'Baja médica (IT)', virtual: true, fecha: k, empleadoId: empId }; }
 
 /** Horario de entrada que aplica a un empleado un día concreto (jornada intensiva de verano incluida). */
 function enIntensiva(fecha) { const I = DB.config.intensiva; if (!I || !I.activa) return false; const md = fecha.slice(5); return I.desde <= I.hasta ? md >= I.desde && md <= I.hasta : md >= I.desde || md <= I.hasta; }
@@ -1040,7 +1042,7 @@ function calendario(a) {
   <div class="cal">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map(d => `<div class="h">${d}</div>`).join('')}${'<div></div>'.repeat(off)}
   ${a.dias.map(x => `<div class="d ${x.estado}${x.fecha === hoy ? ' hoy' : ''}"><b>${x.d}</b>
     ${x.estado === 'trab' ? `<div class="hh">${fmtDur(x.min)} h</div>${x.m ? lvChip(x.m.min, 'M ') : ''}${x.t ? lvChip(x.t.min, 'T ') : ''}${x.sinManana ? '<span class="tag">solo tarde</span>' : ''}${x.inc ? '<span class="tag an">olvido</span>' : ''}`
-      : x.estado === 'just' ? `<div class="small">${esc(x.aus.tipo)}</div><button class="x" data-act="quitarAus" data-id="${x.aus.id}" title="Quitar justificación">×</button>`
+      : x.estado === 'just' ? `<div class="small">${esc(x.aus.tipo)}</div>${x.aus.virtual ? '' : `<button class="x" data-act="quitarAus" data-id="${x.aus.id}" title="Quitar justificación">×</button>`}`
       : `<div class="small">${esc(x.motivo || txt[x.estado])}</div>${x.estado === 'falta' ? `<button class="btn s" data-act="justificar" data-emp="${a.e.id}" data-fecha="${x.fecha}">Justificar</button>` : ''}`}</div>`).join('')}
   </div></div>`;
 }
@@ -1079,6 +1081,8 @@ function aEmpleados() {
       <label class="f">Entrada de tarde (vacío si jornada continua)<input name="hEntT" type="time" value="${esc(ed.hEntT || '')}"></label>
       <label class="f">Jornada semanal (h)<input name="jornadaSemanal" type="number" min="1" max="40" step="0.5" required value="${ed.jornadaSemanal}"></label>
       <label class="f">Código de la tarjeta NFC<input name="uid" id="uidInput" value="${esc(fmtUid(ed.uid))}" placeholder="04:A1:B2:…"></label>
+      <label class="f">Baja médica (IT) desde (vacío si no está de baja)<input type="date" name="bajaDesde" value="${esc(ed.bajaDesde || '')}"></label>
+      <label class="f">Alta médica (último día de baja)<input type="date" name="bajaHasta" value="${esc(ed.bajaHasta || '')}"></label>
       <label class="f">PIN de consulta (opcional)<input name="pin" value="${esc(ed.pin)}" inputmode="numeric"></label>
       <div class="row" style="grid-column:1/-1"><button type="button" class="btn" data-act="leerLlavero">Leer tarjeta con NFC</button><button type="button" class="btn" data-act="genUid">Generar UID de prueba</button>
         <span style="flex:1"></span><button type="button" class="btn" data-act="cancelEmp">Cancelar</button><button class="btn p">Guardar</button></div>
@@ -1088,7 +1092,7 @@ function aEmpleados() {
   <p class="muted small">Los empleados no se eliminan: se dan de baja para conservar su registro durante ${DB.config.retencionAnios} años.</p>
   <div class="tw"><table class="t"><thead><tr><th>Nombre</th><th>NIF</th><th>Puesto</th><th>Sección</th><th>Horario</th><th>Jornada</th><th>Tarjeta</th><th>Estado</th><th></th></tr></thead><tbody>
   ${DB.empleados.map(e => `<tr><td>${esc(e.nombre)}</td><td>${esc(e.nif)}</td><td>${esc(e.puesto)}</td><td>${esc(e.seccion)}</td><td>${e.hEntM || '—'} / ${e.hEntT || '—'}</td><td>${e.jornadaSemanal} h</td><td class="mono">${e.uid ? fmtUid(e.uid) : '<span class="tag an">sin tarjeta</span>'}</td>
-    <td>${e.activo && e.ficha === false ? '<span class="tag">no ficha</span>' : e.activo ? (estaDentro(e.id) ? '<span class="chip ok">dentro</span>' : '<span class="chip">fuera</span>') : `<span class="tag">baja ${e.baja ? fmtFecha(e.baja) : ''}</span>`}</td>
+    <td>${e.activo && bajaIT(e.id, dayKey(new Date())) ? '<span class="tag man">de baja (IT)</span>' : e.activo && e.ficha === false ? '<span class="tag">no ficha</span>' : e.activo ? (estaDentro(e.id) ? '<span class="chip ok">dentro</span>' : '<span class="chip">fuera</span>') : `<span class="tag">baja ${e.baja ? fmtFecha(e.baja) : ''}</span>`}</td>
     <td><button class="btn s" data-act="editEmp" data-id="${e.id}">Editar</button> ${e.activo ? `<button class="btn s d" data-act="bajaEmp" data-id="${e.id}">Baja</button>` : `<button class="btn s" data-act="altaEmp" data-id="${e.id}">Reactivar</button>`}</td></tr>`).join('')}
   </tbody></table></div></div>`;
 }
@@ -1315,7 +1319,7 @@ const FORM = {
     const dupUid = uid && DB.empleados.find(e => e.uid === uid && e.id !== S.editEmp && e.activo);
     if (dupUid) return toast(`Ese llavero ya está asignado a ${dupUid.nombre}`);
     if (nif && DB.empleados.find(e => e.nif === nif && e.id !== S.editEmp)) return toast('Ya existe un empleado con ese NIF');
-    const data = { nombre: f.nombre.trim(), nif, puesto: f.puesto.trim(), seccion: f.seccion, genero: f.genero, ficha: f.ficha !== 'no', hEntM: f.hEntM, hEntT: f.hEntT, jornadaSemanal: +f.jornadaSemanal, uid, pin: f.pin.trim() };
+    const data = { nombre: f.nombre.trim(), nif, puesto: f.puesto.trim(), seccion: f.seccion, genero: f.genero, ficha: f.ficha !== 'no', bajaDesde: f.bajaDesde || '', bajaHasta: f.bajaHasta || '', hEntM: f.hEntM, hEntT: f.hEntT, jornadaSemanal: +f.jornadaSemanal, uid, pin: f.pin.trim() };
     if (S.editEmp === 'new') { const e = { id: 'E' + String(DB.empleados.length + 1).padStart(2, '0'), ...data, activo: true, alta: new Date().toISOString() }; DB.empleados.push(e); audit('Administración', 'ALTA_EMPLEADO', `${e.nombre} · llavero ${fmtUid(uid) || '—'}`); }
     else { const e = emp(S.editEmp), cambios = Object.keys(data).filter(k => String(e[k]) !== String(data[k])); Object.assign(e, data); audit('Administración', 'EDICION_EMPLEADO', `${e.nombre} · campos: ${cambios.join(', ') || 'ninguno'}`); }
     S.editEmp = null; saveDB(); toast('Empleado guardado'); render();
@@ -1375,7 +1379,7 @@ async function descifrarPlantilla(pw) {
 function iniciarRegistroReal(p, adminPin, codigoInspeccion) {
   const now = new Date().toISOString();
   DB = { version: 1, creado: now, modo: 'real', empresa: { ...p.empresa },
-    config: { ...CONFIG_DEF, ...(p.config || {}), horasConvenioAnio: CONFIG_DEF.horasConvenioAnio, v3: true, v4: true, v5: true, v6: true, v7: true, v8: true, v9: true, v10: true, adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
+    config: { ...CONFIG_DEF, ...(p.config || {}), horasConvenioAnio: CONFIG_DEF.horasConvenioAnio, v3: true, v4: true, v5: true, v6: true, v7: true, v8: true, v9: true, v10: true, v11: true, adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
     empleados: p.empleados.map((e, i) => { const h = horarioPorPuesto(e.puesto || ''); return { id: 'E' + pad(i + 1), nombre: e.nombre, nif: e.nif || '', puesto: e.puesto || 'Por confirmar',
       seccion: SECCIONES.includes(e.seccion) ? e.seccion : seccionPorPuesto(e.puesto || ''), hEntM: e.hEntM ?? (HORARIO_SECCION[e.seccion] || h)[0], hEntT: e.hEntT ?? (HORARIO_SECCION[e.seccion] || h)[1], jornadaSemanal: e.jornadaSemanal || 40,
       uid: normUid(e.uid || ''), pin: e.pin || '', genero: e.genero || generoPorNombre(e.nombre), ficha: e.ficha !== false, activo: true, alta: now }; }),
@@ -1477,6 +1481,11 @@ function migrar() {
     DB.config.v3 = true; audit('sistema', 'CONFIGURACION', 'Horarios por sección, jornada intensiva de verano y datos de empresa según cuestionario del 02/12/2026'); cambios = true;
   }
   if (!DB.config.intensiva) { DB.config.intensiva = { ...CONFIG_DEF.intensiva }; cambios = true; }
+  if (!DB.config.v11) {   // E13 confirmado: chapista, actualmente de baja médica (fecha de inicio a revisar en Empleados)
+    if (DB.modo === 'real') { const j = emp('E13'); if (j && j.puesto === 'Por confirmar') { Object.assign(j, { puesto: 'Chapista', seccion: 'Taller de chapa', hEntM: '08:00', hEntT: '15:30' }); if (!j.bajaDesde) j.bajaDesde = dayKey(new Date()); }
+      audit('sistema', 'CONFIGURACION', 'Puesto confirmado (chapista) y baja médica registrada para un trabajador'); }
+    DB.config.v11 = true; cambios = true;
+  }
   if (!DB.config.v10) {   // corrección: la jornada continua 08:00-16:00 es de otra persona (E03), no de E06
     if (DB.modo === 'real') {
       const f = emp('E06'); if (f && f.hEntT === '') { f.hEntM = '08:00'; f.hEntT = '15:30'; }
