@@ -1375,7 +1375,7 @@ async function descifrarPlantilla(pw) {
 function iniciarRegistroReal(p, adminPin, codigoInspeccion) {
   const now = new Date().toISOString();
   DB = { version: 1, creado: now, modo: 'real', empresa: { ...p.empresa },
-    config: { ...CONFIG_DEF, ...(p.config || {}), horasConvenioAnio: CONFIG_DEF.horasConvenioAnio, v3: true, v4: true, v5: true, v6: true, v7: true, adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
+    config: { ...CONFIG_DEF, ...(p.config || {}), horasConvenioAnio: CONFIG_DEF.horasConvenioAnio, v3: true, v4: true, v5: true, v6: true, v7: true, v8: true, adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
     empleados: p.empleados.map((e, i) => { const h = horarioPorPuesto(e.puesto || ''); return { id: 'E' + pad(i + 1), nombre: e.nombre, nif: e.nif || '', puesto: e.puesto || 'Por confirmar',
       seccion: SECCIONES.includes(e.seccion) ? e.seccion : seccionPorPuesto(e.puesto || ''), hEntM: e.hEntM ?? (HORARIO_SECCION[e.seccion] || h)[0], hEntT: e.hEntT ?? (HORARIO_SECCION[e.seccion] || h)[1], jornadaSemanal: e.jornadaSemanal || 40,
       uid: normUid(e.uid || ''), pin: e.pin || '', genero: e.genero || generoPorNombre(e.nombre), ficha: e.ficha !== false, activo: true, alta: now }; }),
@@ -1477,6 +1477,14 @@ function migrar() {
     DB.config.v3 = true; audit('sistema', 'CONFIGURACION', 'Horarios por sección, jornada intensiva de verano y datos de empresa según cuestionario del 02/12/2026'); cambios = true;
   }
   if (!DB.config.intensiva) { DB.config.intensiva = { ...CONFIG_DEF.intensiva }; cambios = true; }
+  if (!DB.config.v8) {   // puestos confirmados el 03/12/2026 (por id de la plantilla real)
+    if (DB.modo === 'real') {
+      const P = { E11: 'Personal de oficina', E12: 'Personal de oficina', E14: 'Personal de oficina', E15: 'Ventas' };
+      DB.empleados.forEach(e => { if (P[e.id] && e.puesto === 'Por confirmar') { e.puesto = P[e.id]; e.seccion = 'Oficina'; } });
+      audit('sistema', 'CONFIGURACION', 'Puestos confirmados: personal de oficina (3) y ventas (1); uno sigue pendiente');
+    }
+    DB.config.v8 = true; cambios = true;
+  }
   if (!DB.config.v7) {   // acuerdos propios con la plantilla: sin tope de vacaciones del convenio; administradora exenta de fichar; saludo por género
     DB.config.diasVacaciones = null;
     DB.empleados.forEach(e => { if (!e.genero) e.genero = generoPorNombre(e.nombre); });
