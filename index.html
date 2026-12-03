@@ -194,7 +194,8 @@ const normUid = u => String(u || '').toUpperCase().replace(/[^0-9A-F]/g, '');
 const fmtUid = u => (normUid(u).match(/.{1,2}/g) || []).join(':');
 const SECCIONES = ['Taller de mecánica', 'Taller de pintura', 'Taller de chapa', 'Oficina'];
 const seccionPorPuesto = p => /pint/i.test(p) ? 'Taller de pintura' : /chap/i.test(p) ? 'Taller de chapa' : /recep|admin|recamb|oficina|gerenc|contab/i.test(p) ? 'Oficina' : 'Taller de mecánica';
-const horarioPorPuesto = p => /recep|admin/i.test(p) ? ['08:30', '15:30'] : ['08:00', '15:00'];
+const horarioPorPuesto = p => /recep|admin|recamb|oficina/i.test(p) ? ['09:00', '15:30'] : ['08:00', '15:30'];
+const HORARIO_SECCION = { 'Taller de mecánica': ['08:00', '15:30'], 'Taller de pintura': ['08:00', '15:30'], 'Taller de chapa': ['08:00', '15:30'], 'Oficina': ['09:00', '15:30'] };
 const TIPOS_AUSENCIA = ['Vacaciones', 'Baja médica (IT)', 'Permiso retribuido', 'Asunto propio', 'Formación', 'Otro'];
 const toMin = h => { if (!h) return null; const [a, b] = h.split(':').map(Number); return a * 60 + b; };
 const minDia = ts => { const d = new Date(ts); return d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; };
@@ -366,18 +367,22 @@ function anadirManual(empId, tsIso, tipo, motivo, autor) {
 const esFestivo = k => (DB.config.festivos || []).includes(k);
 const ausenciaDe = (empId, k) => DB.ausencias.find(a => a.empleadoId === empId && a.fecha === k);
 
+/** Horario de entrada que aplica a un empleado un día concreto (jornada intensiva de verano incluida). */
+function enIntensiva(fecha) { const I = DB.config.intensiva; if (!I || !I.activa) return false; const md = fecha.slice(5); return I.desde <= I.hasta ? md >= I.desde && md <= I.hasta : md >= I.desde || md <= I.hasta; }
+function horarioDe(e, fecha) { return enIntensiva(fecha) ? { m: DB.config.intensiva.entrada, t: null, intensiva: true } : { m: e.hEntM, t: e.hEntT || null }; }
+
 /** Retraso de la entrada de mañana y de tarde de un día, respecto al horario del empleado. */
 function retrasosDia(e, d) {
   const ins = d.tramos.map(t => t.in).filter(Boolean).sort(byTs), r = {};
   if (!ins.length) return r;
   const firstOut = d.tramos.map(t => t.out).filter(Boolean).sort(byTs)[0];
-  const hM = toMin(e.hEntM), hT = toMin(e.hEntT);
+  const H = horarioDe(e, d.fecha), hM = toMin(H.m), hT = toMin(H.t);
   let iM = ins[0];
   if (hT != null && minDia(iM.ts) >= hT - 60) { r.sinManana = true; iM = null; }   // solo vino por la tarde
-  if (iM && hM != null) { const m = Math.floor(minDia(iM.ts) - hM); if (nivelRetraso(m)) r.m = { min: m, ts: iM.ts }; }
+  if (iM && hM != null) { const m = Math.floor(minDia(iM.ts) - hM); if (nivelRetraso(m)) r.m = { min: m, ts: iM.ts, prev: H.m }; }
   if (hT != null) {
     const iT = r.sinManana ? ins[0] : firstOut ? ins.find(x => x.ts > firstOut.ts) : null;
-    if (iT) { const m = Math.floor(minDia(iT.ts) - hT); if (nivelRetraso(m)) r.t = { min: m, ts: iT.ts }; }
+    if (iT) { const m = Math.floor(minDia(iT.ts) - hT); if (nivelRetraso(m)) r.t = { min: m, ts: iT.ts, prev: H.t }; }
   }
   return r;
 }
@@ -412,15 +417,15 @@ function avisosHoy() {
   if (now.getDay() === 0 || now.getDay() === 6 || esFestivo(k)) return out;
   for (const e of DB.empleados.filter(x => x.activo)) {
     if (ausenciaDe(e.id, k)) continue;
-    const jd = calcularJornadas(e.id)[k], hM = toMin(e.hEntM), hT = toMin(e.hEntT);
+    const jd = calcularJornadas(e.id)[k], H = horarioDe(e, k), hM = toMin(H.m), hT = toMin(H.t);
     const pendM = DB.queue.some(q => q.empleadoId === e.id && q.tipo === 'ENTRADA' && dayKey(q.ts) === k);
     if (jd && jd.tramos.length) {
       const r = retrasosDia(e, jd);
-      if (r.m) out.push({ e, turno: 'mañana', min: r.m.min, ts: r.m.ts });
-      if (r.t) out.push({ e, turno: 'tarde', min: r.t.min, ts: r.t.ts });
+      if (r.m) out.push({ e, turno: 'mañana', min: r.m.min, ts: r.m.ts, prev: r.m.prev });
+      if (r.t) out.push({ e, turno: 'tarde', min: r.t.min, ts: r.t.ts, prev: r.t.prev });
       const vueltaTarde = jd.tramos.some(t => t.in && minDia(t.in.ts) >= hT - 60);
-      if (hT != null && !vueltaTarde && !estaDentro(e.id) && nowMin > hT + 5) out.push({ e, turno: 'tarde', min: Math.floor(nowMin - hT), pendiente: true });
-    } else if (!pendM && hM != null && nowMin > hM + 5) out.push({ e, turno: 'mañana', min: Math.floor(nowMin - hM), pendiente: true });
+      if (hT != null && !vueltaTarde && !estaDentro(e.id) && nowMin > hT + 5) out.push({ e, turno: 'tarde', min: Math.floor(nowMin - hT), pendiente: true, prev: H.t });
+    } else if (!pendM && hM != null && nowMin > hM + 5) out.push({ e, turno: 'mañana', min: Math.floor(nowMin - hM), pendiente: true, prev: H.m });
   }
   return out.sort((a, b) => b.min - a.min);
 }
@@ -612,7 +617,7 @@ function exportarAsistencia() {
       [H('Trabajador/a'), H('NIF'), H('Sección'), H('Horas'), H('Decimal'), H('Teóricas'), H('Días'), H('Faltas'), H('Justificadas'), H("+5'"), H("+10'"), H("+15'"), H("+20'")],
       ...A.map(a => [a.e.nombre, a.e.nif, a.e.seccion, fmtDur(a.total), +(a.total / 60).toFixed(2), fmtDur(a.esperado), a.diasTrab, a.faltas, a.just, a.ret[5], a.ret[10], a.ret[15], a.ret[20]])] },
     { name: 'Retrasos', cols: [12, 30, 20, 10, 10, 10, 10], rows: [[H('Fecha'), H('Trabajador/a'), H('Sección'), H('Turno'), H('Horario'), H('Fichó'), H('Minutos')],
-      ...A.flatMap(a => a.retrasos).sort((p, q) => p.fecha.localeCompare(q.fecha)).map(r => [fmtFecha(keyToDate(r.fecha)), r.e.nombre, r.e.seccion, r.turno, r.turno === 'mañana' ? r.e.hEntM : r.e.hEntT, fmtHora(r.ts), r.min])] },
+      ...A.flatMap(a => a.retrasos).sort((p, q) => p.fecha.localeCompare(q.fecha)).map(r => [fmtFecha(keyToDate(r.fecha)), r.e.nombre, r.e.seccion, r.turno, r.prev || '', fmtHora(r.ts), r.min])] },
     { name: 'Ausencias', cols: [12, 30, 20, 22, 40], rows: [[H('Fecha'), H('Trabajador/a'), H('Sección'), H('Situación'), H('Observaciones')],
       ...A.flatMap(a => a.dias.filter(x => x.estado === 'falta' || (x.estado === 'just' && x.lab)).map(x => [fmtFecha(keyToDate(x.fecha)), a.e.nombre, a.e.seccion, x.estado === 'falta' ? 'Falta sin justificar' : x.aus.tipo, x.aus ? x.aus.nota : '']))
         .sort((p, q) => p[0].split('/').reverse().join('').localeCompare(q[0].split('/').reverse().join('')))] }
@@ -854,7 +859,7 @@ function aPanel() {
   </div>
   <div class="card"><div class="row" style="justify-content:space-between;align-items:center"><h3 style="margin:0">Avisos de puntualidad de hoy <span class="muted small" style="font-weight:400">· uso interno, no aparecen en los informes legales</span></h3>
     <span class="row" style="gap:4px"><span class="lv lv5">+5'</span><span class="lv lv10">+10'</span><span class="lv lv15">+15'</span><span class="lv lv20">+20'</span></span></div>
-    ${av.length ? `<div class="tw" style="margin-top:10px"><table class="t"><thead><tr><th>Retraso</th><th>Trabajador/a</th><th>Sección</th><th>Turno</th><th>Horario</th><th>Situación</th></tr></thead><tbody>${av.map(a => `<tr><td>${lvChip(a.min)}</td><td>${esc(a.e.nombre)}</td><td class="muted">${esc(a.e.seccion)}</td><td>${a.turno}</td><td>${a.turno === 'mañana' ? a.e.hEntM : a.e.hEntT}</td>
+    ${av.length ? `<div class="tw" style="margin-top:10px"><table class="t"><thead><tr><th>Retraso</th><th>Trabajador/a</th><th>Sección</th><th>Turno</th><th>Horario</th><th>Situación</th></tr></thead><tbody>${av.map(a => `<tr><td>${lvChip(a.min)}</td><td>${esc(a.e.nombre)}</td><td class="muted">${esc(a.e.seccion)}</td><td>${a.turno}</td><td>${a.prev || ''}</td>
       <td>${a.pendiente ? `<span class="tag an">${a.turno === 'mañana' ? 'Aún sin fichar' : 'No ha vuelto'}</span>` : `Fichó a las ${fmtHora(a.ts)}`}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted" style="margin:10px 0 0">Todo el mundo ha fichado a su hora.</p>'}</div>
   ${presenciaSecciones(av)}
   <div class="grid g2">
@@ -908,13 +913,13 @@ function aAsistencia() {
   <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h3 style="margin:0">Retrasos del mes (${retList.length})</h3>
     <label class="f">Mostrar<select data-bind="asisNivel">${[5, 10, 15, 20].map(n => `<option value="${n}" ${nivel === n ? 'selected' : ''}>más de ${n} min</option>`).join('')}</select></label></div>
     <div class="tw"><table class="t"><thead><tr><th>Fecha</th><th>Trabajador/a</th><th>Sección</th><th>Turno</th><th>Horario</th><th>Fichó</th><th>Retraso</th></tr></thead><tbody>
-    ${retList.map(r => `<tr><td>${fmtFecha(keyToDate(r.fecha))} <span class="muted">${DIAS[keyToDate(r.fecha).getDay()]}</span></td><td>${esc(r.e.nombre)}</td><td class="muted">${esc(r.e.seccion)}</td><td>${r.turno}</td><td>${r.turno === 'mañana' ? r.e.hEntM : r.e.hEntT}</td><td>${fmtHora(r.ts)}</td><td>${lvChip(r.min)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Sin retrasos en este nivel.</td></tr>'}
+    ${retList.map(r => `<tr><td>${fmtFecha(keyToDate(r.fecha))} <span class="muted">${DIAS[keyToDate(r.fecha).getDay()]}</span></td><td>${esc(r.e.nombre)}</td><td class="muted">${esc(r.e.seccion)}</td><td>${r.turno}</td><td>${r.prev || ''}</td><td>${fmtHora(r.ts)}</td><td>${lvChip(r.min)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Sin retrasos en este nivel.</td></tr>'}
     </tbody></table></div></div>`;
 }
 function calendario(a) {
   const hoy = dayKey(new Date()), off = (a.dias[0].dow + 6) % 7;
   const txt = { falta: 'Falta', pend: 'Hoy · sin fichar', fest: 'Festivo', fut: '', finde: '', fuera: 'Fuera de registro' };
-  return `<div class="calwrap"><div class="row small" style="gap:12px;margin-bottom:8px;justify-content:space-between"><b>${esc(a.e.nombre)} · horario ${a.e.hEntM || '—'} / ${a.e.hEntT || '—'}</b>
+  return `<div class="calwrap"><div class="row small" style="gap:12px;margin-bottom:8px;justify-content:space-between"><b>${esc(a.e.nombre)} · entrada ${a.e.hEntM || '—'} / ${a.e.hEntT || '—'}${DB.config.intensiva?.activa ? ` · verano ${DB.config.intensiva.entrada}–${DB.config.intensiva.salida}` : ''}</b>
     <span class="row small" style="gap:10px"><span><i class="sw trab"></i>Trabajado</span><span><i class="sw falta"></i>Falta</span><span><i class="sw just"></i>Justificada</span><span><i class="sw finde"></i>Festivo / fin de semana</span></span></div>
   <div class="cal">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map(d => `<div class="h">${d}</div>`).join('')}${'<div></div>'.repeat(off)}
   ${a.dias.map(x => `<div class="d ${x.estado}${x.fecha === hoy ? ' hoy' : ''}"><b>${x.d}</b>
@@ -945,7 +950,7 @@ function aFichajes() {
 const optsEmp = (sel, noBlank) => (noBlank ? '' : '<option value="">— Selecciona —</option>') + DB.empleados.map(e => `<option value="${e.id}" ${sel === e.id ? 'selected' : ''}>${esc(e.nombre)}${e.activo ? '' : ' (baja)'}</option>`).join('');
 
 function aEmpleados() {
-  const ed = S.editEmp ? (S.editEmp === 'new' ? { id: '', nombre: '', nif: '', puesto: '', seccion: SECCIONES[0], hEntM: '08:00', hEntT: '15:00', jornadaSemanal: 40, uid: '', pin: '', activo: true } : emp(S.editEmp)) : null;
+  const ed = S.editEmp ? (S.editEmp === 'new' ? { id: '', nombre: '', nif: '', puesto: '', seccion: SECCIONES[0], hEntM: '08:00', hEntT: '15:30', jornadaSemanal: 40, uid: '', pin: '', activo: true } : emp(S.editEmp)) : null;
   return `${ed ? `<div class="card"><h3>${ed.id ? 'Editar empleado' : 'Alta de empleado'}</h3>
     <form data-form="empleado" class="grid g4">
       <label class="f">Nombre y apellidos<input name="nombre" required value="${esc(ed.nombre)}"></label>
@@ -1020,6 +1025,12 @@ function aEmpresa() {
     <label class="f">Antirrebote: ignorar el mismo llavero durante (segundos)<input name="antiRebote" type="number" min="5" max="600" value="${C.antiRebote}"></label>
     <label class="f">Máximo de horas ordinarias diarias (alerta)<input name="maxDiaria" type="number" min="1" max="12" step="0.5" value="${C.maxDiaria}"></label>
     <label class="f">Horas tras las que una entrada sin salida se considera olvido<input name="horasEnCurso" type="number" min="6" max="24" value="${C.horasEnCurso}"></label>
+    <fieldset style="border:1px solid var(--line);border-radius:8px;padding:10px"><legend class="small muted">Jornada intensiva de verano</legend>
+      <label class="small"><input type="checkbox" name="intActiva" ${C.intensiva?.activa ? 'checked' : ''}> Activa</label>
+      <div class="row"><label class="f">Desde (MM-DD)<input name="intDesde" pattern="\d{2}-\d{2}" value="${esc(C.intensiva?.desde || '05-15')}" style="width:90px"></label>
+      <label class="f">Hasta (MM-DD)<input name="intHasta" pattern="\d{2}-\d{2}" value="${esc(C.intensiva?.hasta || '09-15')}" style="width:90px"></label>
+      <label class="f">Entrada<input type="time" name="intEntrada" value="${esc(C.intensiva?.entrada || '08:00')}"></label>
+      <label class="f">Salida<input type="time" name="intSalida" value="${esc(C.intensiva?.salida || '16:00')}"></label></div></fieldset>
     <label class="f">Jornada anual del convenio (horas)<input name="horasConvenio" type="number" min="0" value="${C.horasConvenio || ''}"></label>
     <label class="f">Festivos (AAAA-MM-DD separados por comas)<textarea name="festivos" rows="2">${esc((C.festivos || []).join(', '))}</textarea></label>
     <button class="btn p">Guardar ajustes</button></form></div></div>`;
@@ -1168,7 +1179,8 @@ const FORM = {
     S.editEmp = null; saveDB(); toast('Empleado guardado'); render();
   },
   empresa: f => { Object.assign(DB.empresa, f); audit('Administración', 'DATOS_EMPRESA', 'Actualizados'); saveDB(); toast('Datos guardados'); render(); },
-  config: f => { const C = DB.config; C.adminPin = f.adminPin; C.codigoInspeccion = f.codigoInspeccion; C.terminalId = f.terminalId; C.antiRebote = +f.antiRebote; C.maxDiaria = +f.maxDiaria; C.horasEnCurso = +f.horasEnCurso; C.horasConvenio = +f.horasConvenio || null; C.festivos = (f.festivos || '').split(/[\s,;]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x));
+  config: f => { const C = DB.config; C.adminPin = f.adminPin; C.codigoInspeccion = f.codigoInspeccion; C.terminalId = f.terminalId; C.antiRebote = +f.antiRebote; C.maxDiaria = +f.maxDiaria; C.horasEnCurso = +f.horasEnCurso; C.horasConvenio = +f.horasConvenio || null;
+    C.intensiva = { activa: !!f.intActiva, desde: f.intDesde, hasta: f.intHasta, entrada: f.intEntrada, salida: f.intSalida }; C.festivos = (f.festivos || '').split(/[\s,;]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x));
     audit('Administración', 'AJUSTES', 'Actualizados'); saveDB(); toast('Ajustes guardados'); render(); },
 };
 
@@ -1203,7 +1215,7 @@ setInterval(() => { if (DB.queue.length && online()) sincronizar(); }, 10000);
 /* =========================================================================
    DATOS DE DEMOSTRACIÓN (ficticios)
    ========================================================================= */
-const CONFIG_DEF = { adminPin: '1234', codigoInspeccion: 'ITSS-2026', terminalId: 'TAB-MOSTRADOR-OR', antiRebote: 30, maxDiaria: 9, horasEnCurso: 16, retencionAnios: 4, v2: true };
+const CONFIG_DEF = { intensiva: { activa: true, desde: '05-15', hasta: '09-15', entrada: '08:00', salida: '16:00' }, adminPin: '1234', codigoInspeccion: 'ITSS-2026', terminalId: 'TAB-MOSTRADOR-OR', antiRebote: 30, maxDiaria: 9, horasEnCurso: 16, retencionAnios: 4, v2: true };
 
 /** Descarga plantilla.enc.json del mismo sitio y la descifra con la contraseña (PBKDF2 + AES-GCM). */
 async function descifrarPlantilla(pw) {
@@ -1220,9 +1232,9 @@ async function descifrarPlantilla(pw) {
 function iniciarRegistroReal(p, adminPin, codigoInspeccion) {
   const now = new Date().toISOString();
   DB = { version: 1, creado: now, modo: 'real', empresa: { ...p.empresa },
-    config: { ...CONFIG_DEF, ...(p.config || {}), adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
+    config: { ...CONFIG_DEF, ...(p.config || {}), v3: true, adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
     empleados: p.empleados.map((e, i) => { const h = horarioPorPuesto(e.puesto || ''); return { id: 'E' + pad(i + 1), nombre: e.nombre, nif: e.nif || '', puesto: e.puesto || 'Por confirmar',
-      seccion: SECCIONES.includes(e.seccion) ? e.seccion : seccionPorPuesto(e.puesto || ''), hEntM: e.hEntM ?? h[0], hEntT: e.hEntT ?? h[1], jornadaSemanal: e.jornadaSemanal || 40,
+      seccion: SECCIONES.includes(e.seccion) ? e.seccion : seccionPorPuesto(e.puesto || ''), hEntM: e.hEntM ?? (HORARIO_SECCION[e.seccion] || h)[0], hEntT: e.hEntT ?? (HORARIO_SECCION[e.seccion] || h)[1], jornadaSemanal: e.jornadaSemanal || 40,
       uid: normUid(e.uid || ''), pin: e.pin || '', activo: true, alta: now }; }),
     ledger: [], audit: [], queue: [], ausencias: [] };
   audit('Administración', 'INICIO_REGISTRO', `Plantilla real cargada: ${DB.empleados.length} empleados. Se descartan los datos de demostración.`);
@@ -1312,6 +1324,16 @@ else migrar();
 function migrar() {
   let cambios = false;
   if (!DB.modo) { DB.modo = 'demo'; cambios = true; }
+  if (DB.modo === 'real' && !DB.config.v3) {   // datos del cuestionario de configuración (02/12/2026)
+    DB.empresa.centro = 'Travesía de Vigo, 119 bajo · 36206 Vigo (Pontevedra)';
+    DB.empresa.cif = 'B36749562';
+    DB.config.intensiva = { ...CONFIG_DEF.intensiva };
+    DB.config.horasConvenio = DB.config.horasConvenio || 1772;
+    DB.empleados.forEach(e => { const h = HORARIO_SECCION[e.seccion]; if (h) { e.hEntM = h[0]; e.hEntT = h[1]; } });
+    const adm = DB.empleados.find(e => e.id === 'E16' && e.puesto === 'Por confirmar'); if (adm) adm.puesto = 'Administradora';
+    DB.config.v3 = true; audit('sistema', 'CONFIGURACION', 'Horarios por sección, jornada intensiva de verano y datos de empresa según cuestionario del 02/12/2026'); cambios = true;
+  }
+  if (!DB.config.intensiva) { DB.config.intensiva = { ...CONFIG_DEF.intensiva }; cambios = true; }
   if (!DB.config.v2) { if (DB.config.antiRebote === 60) DB.config.antiRebote = 30; DB.config.v2 = true; cambios = true; }
   DB.empleados.forEach(e => { if (!e.seccion) { e.seccion = seccionPorPuesto(e.puesto); cambios = true; } });
   if (!DB.ausencias) { DB.ausencias = []; cambios = true; }
