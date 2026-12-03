@@ -82,7 +82,7 @@ table.asis tr.det>td{background:#fbfcfe;padding:14px}
 .cal .d .x{position:absolute;top:3px;right:5px;border:0;background:none;cursor:pointer;color:inherit;font-size:15px}
 .cal .d .btn.s{margin-top:4px;padding:2px 6px;font-size:11.5px}
 .sw{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:4px;vertical-align:-1px;border:1px solid var(--line)}
-.sw.trab{background:#eef7f2}.sw.falta{background:var(--bad-bg)}.sw.just{background:var(--accent-bg)}.sw.finde{background:#f6f7f8}
+.sw.cierre{background:#f1eefb}.sw.trab{background:#eef7f2}.sw.falta{background:var(--bad-bg)}.sw.just{background:var(--accent-bg)}.sw.finde{background:#f6f7f8}
 @media(max-width:700px){.cal .d{min-height:58px;padding:4px}.cal .d .hh{font-size:12px}}
 .secs{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
 .pres{list-style:none;margin:0;padding:0}
@@ -299,7 +299,10 @@ function calcularJornadas(empId) {
   const keys = Object.keys(dias).sort();
   keys.forEach((k, i) => {
     const d = dias[k];
-    if (d.min > maxDia) d.alertas.push(`${fmtDur(d.min)} h trabajadas: supera ${DB.config.maxDiaria} h ordinarias diarias (art. 34.3 ET)`);
+    const E = emp(empId), diaria = (E ? E.jornadaSemanal : 40) / 5 * 60;
+    if (!DB.config.horasExtra && d.min > diaria + (DB.config.toleranciaExtra ?? 15)) d.alertas.push(`${fmtDur(d.min)} h trabajadas: supera la jornada de ${fmtDur(diaria)} h y en la empresa no se hacen horas extra`);
+    else if (d.min > maxDia) d.alertas.push(`${fmtDur(d.min)} h trabajadas: supera ${DB.config.maxDiaria} h ordinarias diarias (art. 34.3 ET)`);
+    if (!esLaborable(k) && d.tramos.length) d.alertas.push(`Fichaje en día no laborable (${nombreFestivo(k) || motivoCierre(k) || (keyToDate(k).getDay() === 0 ? 'domingo' : 'sábado')}): el taller está cerrado`);
     const prev = dias[keys[i-1]];
     if (prev) {
       const lastOut = prev.tramos.map(t => t.out).filter(Boolean).pop(), firstIn = d.tramos.map(t => t.in).find(Boolean);
@@ -381,13 +384,13 @@ const addDias = (k, n) => { const d = keyToDate(k); d.setDate(d.getDate() + n); 
 /** Cierre de empresa: puentes (día laborable suelto entre días no laborables) y semana de agosto con festivo. */
 function motivoCierre(k) {
   const C = DB.config;
-  if ((C.cierres || []).includes(k)) return 'Cierre de empresa';
+  if ((C.cierres || []).includes(k)) return 'Cierre de empresa (vacaciones)';
   if (finde(k) || esFestivo(k)) return null;
   const noLab = x => finde(x) || esFestivo(x);
-  if (C.puentes && noLab(addDias(k, -1)) && noLab(addDias(k, 1))) return 'Puente';
+  if (C.puentes && noLab(addDias(k, -1)) && noLab(addDias(k, 1))) return 'Puente (vacaciones)';
   if (C.cierreAgosto && k.slice(5, 7) === '08') {
     const lunes = addDias(k, -((keyToDate(k).getDay() + 6) % 7));
-    for (let i = 0; i < 5; i++) { const x = addDias(lunes, i); if (x.slice(5, 7) === '08' && esFestivo(x)) return 'Cierre semana de agosto'; }
+    for (let i = 0; i < 5; i++) { const x = addDias(lunes, i); if (x.slice(5, 7) === '08' && esFestivo(x)) return 'Cierre de agosto (vacaciones)'; }
   }
   return null;
 }
@@ -436,7 +439,17 @@ function asistenciaMes(empId, mes) {
     o.dias.push(x);
   }
   o.esperado = Math.max(0, o.laborables - o.just) * e.jornadaSemanal / 5 * 60;
+  o.vac = vacacionesAnio(empId, y);
   return o;
+}
+
+/** Vacaciones del año: días de cierre de empresa (puentes, agosto) + ausencias justificadas de tipo Vacaciones. */
+function vacacionesAnio(empId, y) {
+  const e = emp(empId), alta = e.alta ? dayKey(e.alta) : '0000', baja = e.baja ? dayKey(e.baja) : '9999', ini = DB.config.inicioRegistro || '0000';
+  let cierre = 0, k = `${y}-01-01`;
+  for (; k.startsWith(String(y)); k = addDias(k, 1)) if (k >= alta && k >= ini && k <= baja && !finde(k) && !esFestivo(k) && motivoCierre(k)) cierre++;
+  const pedidas = DB.ausencias.filter(a => a.empleadoId === empId && a.fecha.startsWith(String(y)) && /^Vacaciones/.test(a.tipo)).length;
+  return { cierre, pedidas, total: cierre + pedidas, derecho: DB.config.diasVacaciones || null };
 }
 
 /** Avisos internos de puntualidad del día en curso (incluye a quien aún no ha fichado). */
@@ -643,8 +656,8 @@ function exportarAsistencia() {
   const A = DB.empleados.map(e => asistenciaMes(e.id, S.mes)).filter(a => a.e.activo || a.diasTrab), H = v => ({ v, s: 2 }), [y, m] = S.mes.split('-').map(Number);
   const hojas = [
     { name: 'Horas y asistencia', cols: [30, 12, 20, 12, 10, 12, 8, 8, 10, 8, 8, 8, 8], rows: [[{ v: `Horas y asistencia · ${MESES[m - 1]} ${y} (uso interno)`, s: 3 }], [DB.empresa.razon], [],
-      [H('Trabajador/a'), H('NIF'), H('Sección'), H('Horas'), H('Decimal'), H('Teóricas'), H('Días'), H('Faltas'), H('Justificadas'), H("+5'"), H("+10'"), H("+15'"), H("+20'")],
-      ...A.map(a => [a.e.nombre, a.e.nif, a.e.seccion, fmtDur(a.total), +(a.total / 60).toFixed(2), fmtDur(a.esperado), a.diasTrab, a.faltas, a.just, a.ret[5], a.ret[10], a.ret[15], a.ret[20]])] },
+      [H('Trabajador/a'), H('NIF'), H('Sección'), H('Horas'), H('Decimal'), H('Teóricas'), H('Días'), H('Faltas'), H('Justificadas'), H('Vacaciones año (cierre + pedidas)'), H("+5'"), H("+10'"), H("+15'"), H("+20'")],
+      ...A.map(a => [a.e.nombre, a.e.nif, a.e.seccion, fmtDur(a.total), +(a.total / 60).toFixed(2), fmtDur(a.esperado), a.diasTrab, a.faltas, a.just, `${a.vac.total} (${a.vac.cierre} + ${a.vac.pedidas})${a.vac.derecho ? ' de ' + a.vac.derecho : ''}`, a.ret[5], a.ret[10], a.ret[15], a.ret[20]])] },
     { name: 'Retrasos', cols: [12, 30, 20, 10, 10, 10, 10], rows: [[H('Fecha'), H('Trabajador/a'), H('Sección'), H('Turno'), H('Horario'), H('Fichó'), H('Minutos')],
       ...A.flatMap(a => a.retrasos).sort((p, q) => p.fecha.localeCompare(q.fecha)).map(r => [fmtFecha(keyToDate(r.fecha)), r.e.nombre, r.e.seccion, r.turno, r.prev || '', fmtHora(r.ts), r.min])] },
     { name: 'Ausencias', cols: [12, 30, 20, 22, 40], rows: [[H('Fecha'), H('Trabajador/a'), H('Sección'), H('Situación'), H('Observaciones')],
@@ -929,14 +942,15 @@ function aAsistencia() {
     <div class="kpi ${ret[15] + ret[20] ? 'warn' : ''}"><div class="l">Retrasos</div><div class="v">${ret[5] + ret[10] + ret[15] + ret[20]}</div>
       <div class="row" style="gap:4px;margin-top:4px">${[5, 10, 15, 20].map(n => `<span class="lv lv${n}">+${n}': ${ret[n]}</span>`).join('')}</div></div>
   </div>
-  <div class="card"><div class="tw" style="max-height:none"><table class="t asis"><thead><tr><th>Trabajador/a</th><th style="width:30%">Horas trabajadas / teóricas</th><th>Días</th><th>Faltas</th><th>Justif.</th><th>Retrasos</th><th></th></tr></thead><tbody>
-  ${SECCIONES.map(sec => { const g = A.filter(a => a.e.seccion === sec); return g.length ? `<tr class="grp"><td colspan="7">${sec}</td></tr>` + g.map(a => {
+  <div class="card"><div class="tw" style="max-height:none"><table class="t asis"><thead><tr><th>Trabajador/a</th><th style="width:30%">Horas trabajadas / teóricas</th><th>Días</th><th>Faltas</th><th>Justif.</th><th title="Días laborables de vacaciones del año: cierres de empresa (puentes, agosto) + vacaciones pedidas">Vacaciones año</th><th>Retrasos</th><th></th></tr></thead><tbody>
+  ${SECCIONES.map(sec => { const g = A.filter(a => a.e.seccion === sec); return g.length ? `<tr class="grp"><td colspan="8">${sec}</td></tr>` + g.map(a => {
     const pct = a.esperado ? a.total / a.esperado * 100 : 0, abierto = S.asisEmp === a.e.id;
     return `<tr class="click ${abierto ? 'sel' : ''}" data-act="verAsis" data-id="${a.e.id}"><td><b>${esc(a.e.nombre)}</b><div class="muted small">${esc(a.e.puesto)}${a.e.activo ? '' : ' · baja'}</div></td>
       <td><div class="bar"><span class="${pct > 105 ? 'over' : pct < 90 ? 'under' : ''}" style="width:${(pct / maxPct * 100).toFixed(1)}%"></span></div><div class="small"><b>${fmtDur(a.total)}</b> <span class="muted">/ ${fmtDur(a.esperado)} h · ${pct.toFixed(0)} %</span></div></td>
       <td>${a.diasTrab}</td><td>${a.faltas ? `<span class="tag an">${a.faltas}</span>` : '<span class="muted">0</span>'}</td><td>${a.just || '<span class="muted">0</span>'}</td>
+      <td title="Cierre de empresa: ${a.vac.cierre} · Pedidas: ${a.vac.pedidas}"><b>${a.vac.total}</b>${a.vac.derecho ? `<span class="muted"> / ${a.vac.derecho}</span>${a.vac.total > a.vac.derecho ? ' <span class="tag an">excede</span>' : ''}` : ''}<div class="muted small">${a.vac.cierre} de cierre</div></td>
       <td>${a.nRet ? [5, 10, 15, 20].filter(n => a.ret[n]).map(n => `<span class="lv lv${n}">+${n}' ×${a.ret[n]}</span>`).join(' ') : '<span class="muted">—</span>'}</td>
-      <td><span class="btn s">${abierto ? 'Cerrar' : 'Calendario'}</span></td></tr>${abierto ? `<tr class="det"><td colspan="7">${calendario(a)}</td></tr>` : ''}`;
+      <td><span class="btn s">${abierto ? 'Cerrar' : 'Calendario'}</span></td></tr>${abierto ? `<tr class="det"><td colspan="8">${calendario(a)}</td></tr>` : ''}`;
   }).join('') : ''; }).join('')}
   </tbody></table></div></div>
   <div class="card"><div class="row" style="justify-content:space-between;margin-bottom:10px"><h3 style="margin:0">Retrasos del mes (${retList.length})</h3>
@@ -949,7 +963,7 @@ function calendario(a) {
   const hoy = dayKey(new Date()), off = (a.dias[0].dow + 6) % 7;
   const txt = { falta: 'Falta', pend: 'Hoy · sin fichar', fest: 'Festivo', cierre: 'Cierre', fut: '', finde: '', fuera: 'Fuera de registro' };
   return `<div class="calwrap"><div class="row small" style="gap:12px;margin-bottom:8px;justify-content:space-between"><b>${esc(a.e.nombre)} · entrada ${a.e.hEntM || '—'} / ${a.e.hEntT || '—'}${DB.config.intensiva?.activa ? ` · verano ${DB.config.intensiva.entrada}–${DB.config.intensiva.salida}` : ''}</b>
-    <span class="row small" style="gap:10px"><span><i class="sw trab"></i>Trabajado</span><span><i class="sw falta"></i>Falta</span><span><i class="sw just"></i>Justificada</span><span><i class="sw finde"></i>Festivo / fin de semana</span></span></div>
+    <span class="row small" style="gap:10px"><span><i class="sw trab"></i>Trabajado</span><span><i class="sw falta"></i>Falta</span><span><i class="sw just"></i>Justificada</span><span><i class="sw cierre"></i>Vacaciones (cierre)</span><span><i class="sw finde"></i>Festivo / fin de semana</span></span></div>
   <div class="cal">${['L', 'M', 'X', 'J', 'V', 'S', 'D'].map(d => `<div class="h">${d}</div>`).join('')}${'<div></div>'.repeat(off)}
   ${a.dias.map(x => `<div class="d ${x.estado}${x.fecha === hoy ? ' hoy' : ''}"><b>${x.d}</b>
     ${x.estado === 'trab' ? `<div class="hh">${fmtDur(x.min)} h</div>${x.m ? lvChip(x.m.min, 'M ') : ''}${x.t ? lvChip(x.t.min, 'T ') : ''}${x.sinManana ? '<span class="tag">solo tarde</span>' : ''}${x.inc ? '<span class="tag an">olvido</span>' : ''}`
@@ -1066,9 +1080,12 @@ function aEmpresa() {
       <label class="f">Entrada<input type="time" name="intEntrada" value="${esc(C.intensiva?.entrada || '08:00')}"></label>
       <label class="f">Salida<input type="time" name="intSalida" value="${esc(C.intensiva?.salida || '16:00')}"></label></div></fieldset>
     <label class="f">Convenio colectivo<input name="convenio" value="${esc(C.convenio || '')}"></label>
+    <label class="small"><input type="checkbox" name="horasExtra" ${C.horasExtra ? 'checked' : ''}> Se permiten horas extra (si no, avisa cuando alguien supera su jornada diaria)</label>
+    <label class="f">Margen antes de avisar de exceso de jornada (minutos)<input name="toleranciaExtra" type="number" min="0" max="120" value="${C.toleranciaExtra ?? 15}"></label>
+    <label class="f">Días laborables de vacaciones al año por trabajador (según convenio; incluye puentes y cierre de agosto)<input name="diasVacaciones" type="number" min="0" max="40" value="${C.diasVacaciones || ''}" placeholder="p. ej. 22"></label>
     <label class="small"><input type="checkbox" name="pausaNoFichada" ${C.pausaNoFichada ? 'checked' : ''}> La pausa del bocadillo no se ficha (no avisar de tramos de más de 6 h)</label>
-    <label class="small"><input type="checkbox" name="puentes" ${C.puentes ? 'checked' : ''}> Se hacen todos los puentes (día suelto entre festivos y fin de semana)</label>
-    <label class="small"><input type="checkbox" name="cierreAgosto" ${C.cierreAgosto ? 'checked' : ''}> En agosto se cierra la semana entera que coincide con los festivos</label>
+    <label class="small"><input type="checkbox" name="puentes" ${C.puentes ? 'checked' : ''}> Se hacen todos los puentes (día suelto entre festivos y fin de semana; cuenta como vacaciones)</label>
+    <label class="small"><input type="checkbox" name="cierreAgosto" ${C.cierreAgosto ? 'checked' : ''}> En agosto se cierra la semana entera que coincide con los festivos (cuenta como vacaciones)</label>
     <label class="f">Otros días de cierre de empresa (AAAA-MM-DD separados por comas)<textarea name="cierres" rows="2">${esc((C.cierres || []).join(', '))}</textarea></label>
     <label class="f">Jornada anual del convenio (horas)<input name="horasConvenio" type="number" min="0" value="${C.horasConvenio || ''}"></label>
     <label class="f">Festivos propios además de los oficiales de Vigo (AAAA-MM-DD separados por comas)<textarea name="festivos" rows="2">${esc((C.festivos || []).join(', '))}</textarea></label>
@@ -1220,7 +1237,7 @@ const FORM = {
     S.editEmp = null; saveDB(); toast('Empleado guardado'); render();
   },
   empresa: f => { Object.assign(DB.empresa, f); audit('Administración', 'DATOS_EMPRESA', 'Actualizados'); saveDB(); toast('Datos guardados'); render(); },
-  config: f => { const C = DB.config; C.adminPin = f.adminPin; C.codigoInspeccion = f.codigoInspeccion; C.terminalId = f.terminalId; C.antiRebote = +f.antiRebote; C.maxDiaria = +f.maxDiaria; C.horasEnCurso = +f.horasEnCurso; C.horasConvenio = +f.horasConvenio || null; C.convenio = f.convenio; C.pausaNoFichada = !!f.pausaNoFichada; C.puentes = !!f.puentes; C.cierreAgosto = !!f.cierreAgosto;
+  config: f => { const C = DB.config; C.adminPin = f.adminPin; C.codigoInspeccion = f.codigoInspeccion; C.terminalId = f.terminalId; C.antiRebote = +f.antiRebote; C.maxDiaria = +f.maxDiaria; C.horasEnCurso = +f.horasEnCurso; C.horasConvenio = +f.horasConvenio || null; C.convenio = f.convenio; C.pausaNoFichada = !!f.pausaNoFichada; C.puentes = !!f.puentes; C.cierreAgosto = !!f.cierreAgosto; C.horasExtra = !!f.horasExtra; C.toleranciaExtra = +f.toleranciaExtra || 0; C.diasVacaciones = +f.diasVacaciones || null;
     C.cierres = (f.cierres || '').split(/[\s,;]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x));
     C.intensiva = { activa: !!f.intActiva, desde: f.intDesde, hasta: f.intHasta, entrada: f.intEntrada, salida: f.intSalida }; C.festivos = (f.festivos || '').split(/[\s,;]+/).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x));
     audit('Administración', 'AJUSTES', 'Actualizados'); saveDB(); toast('Ajustes guardados'); render(); },
@@ -1257,7 +1274,7 @@ setInterval(() => { if (DB.queue.length && online()) sincronizar(); }, 10000);
 /* =========================================================================
    DATOS DE DEMOSTRACIÓN (ficticios)
    ========================================================================= */
-const CONFIG_DEF = { convenio: 'Industria siderometalúrgica de Pontevedra (metal)', pausaNoFichada: true, puentes: true, cierreAgosto: true, cierres: [], intensiva: { activa: true, desde: '05-15', hasta: '09-15', entrada: '08:00', salida: '16:00' }, adminPin: '1234', codigoInspeccion: 'ITSS-2026', terminalId: 'TAB-MOSTRADOR-OR', antiRebote: 30, maxDiaria: 9, horasEnCurso: 16, retencionAnios: 4, v2: true };
+const CONFIG_DEF = { horasExtra: false, toleranciaExtra: 15, diasVacaciones: null, convenio: 'Industria siderometalúrgica de Pontevedra (metal)', pausaNoFichada: true, puentes: true, cierreAgosto: true, cierres: [], intensiva: { activa: true, desde: '05-15', hasta: '09-15', entrada: '08:00', salida: '16:00' }, adminPin: '1234', codigoInspeccion: 'ITSS-2026', terminalId: 'TAB-MOSTRADOR-OR', antiRebote: 30, maxDiaria: 9, horasEnCurso: 16, retencionAnios: 4, v2: true };
 
 /** Descarga plantilla.enc.json del mismo sitio y la descifra con la contraseña (PBKDF2 + AES-GCM). */
 async function descifrarPlantilla(pw) {
@@ -1274,7 +1291,7 @@ async function descifrarPlantilla(pw) {
 function iniciarRegistroReal(p, adminPin, codigoInspeccion) {
   const now = new Date().toISOString();
   DB = { version: 1, creado: now, modo: 'real', empresa: { ...p.empresa },
-    config: { ...CONFIG_DEF, ...(p.config || {}), v3: true, v4: true, adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
+    config: { ...CONFIG_DEF, ...(p.config || {}), v3: true, v4: true, v5: true, adminPin, codigoInspeccion, inicioRegistro: dayKey(now), festivos: p.festivos || [] },
     empleados: p.empleados.map((e, i) => { const h = horarioPorPuesto(e.puesto || ''); return { id: 'E' + pad(i + 1), nombre: e.nombre, nif: e.nif || '', puesto: e.puesto || 'Por confirmar',
       seccion: SECCIONES.includes(e.seccion) ? e.seccion : seccionPorPuesto(e.puesto || ''), hEntM: e.hEntM ?? (HORARIO_SECCION[e.seccion] || h)[0], hEntT: e.hEntT ?? (HORARIO_SECCION[e.seccion] || h)[1], jornadaSemanal: e.jornadaSemanal || 40,
       uid: normUid(e.uid || ''), pin: e.pin || '', activo: true, alta: now }; }),
@@ -1376,8 +1393,13 @@ function migrar() {
     DB.config.v3 = true; audit('sistema', 'CONFIGURACION', 'Horarios por sección, jornada intensiva de verano y datos de empresa según cuestionario del 02/12/2026'); cambios = true;
   }
   if (!DB.config.intensiva) { DB.config.intensiva = { ...CONFIG_DEF.intensiva }; cambios = true; }
+  if (!DB.config.v5 && DB.config.v4) {
+    Object.assign(DB.config, { horasExtra: false, toleranciaExtra: 15, v5: true });
+    if (DB.modo === 'real') audit('sistema', 'CONFIGURACION', 'Sin horas extra (aviso al superar la jornada diaria), puentes y cierre de agosto como vacaciones, aviso de fichajes en días no laborables');
+    cambios = true;
+  }
   if (!DB.config.v4) {   // calendario de Vigo, puentes, cierre de agosto, pausa sin fichar, convenio del metal
-    Object.assign(DB.config, { convenio: CONFIG_DEF.convenio, pausaNoFichada: true, puentes: true, cierreAgosto: true, cierres: DB.config.cierres || [], v4: true });
+    Object.assign(DB.config, { convenio: CONFIG_DEF.convenio, pausaNoFichada: true, puentes: true, cierreAgosto: true, cierres: DB.config.cierres || [], horasExtra: false, toleranciaExtra: 15, v4: true, v5: true });
     if (DB.modo === 'real') audit('sistema', 'CONFIGURACION', 'Calendario laboral de Vigo 2026-2027, puentes, cierre de la semana de agosto, pausa del bocadillo sin fichar y convenio del metal');
     cambios = true;
   }
