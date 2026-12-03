@@ -122,6 +122,8 @@ table.asis tr.det>td{background:#fbfcfe;padding:14px}
 .terminal .chip.ok{background:#11372a;color:#5fd3a2}.terminal .chip.bad{background:#40150f;color:#ff8b7d}.terminal .chip.warn{background:#3d2c08;color:#f5c260}
 .terminal .btn{background:var(--term-2);border-color:var(--term-line);color:#e8edf5}
 .demo{margin-top:16px}
+.consulta{border:2px dashed var(--line);border-radius:18px;padding:26px;margin:10px 0 14px;display:flex;flex-direction:column;align-items:center;gap:6px}
+.consulta svg{width:80px;height:80px;color:var(--accent)}.consulta .big{font-size:24px;font-weight:700}
 .ultimos{width:min(640px,100%);background:var(--term-2);border-radius:14px;padding:10px 14px}
 .ultimos .ut{font-size:12px;color:#8a96aa;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
 .ultimos .ul{display:flex;gap:12px;align-items:center;padding:5px 0;border-top:1px solid var(--term-line);font-size:17px}
@@ -295,7 +297,7 @@ function calcularJornadas(empId) {
   const lim = DB.config.horasEnCurso * 3600e3, maxDia = DB.config.maxDiaria * 60, dias = {};
   tramos.forEach((t, i) => {
     const k = dayKey((t.in || t.out).ts);
-    const d = dias[k] ??= { fecha: k, tramos: [], min: 0, inc: [], alertas: [] };
+    const d = dias[k] ??= { fecha: k, tramos: [], min: 0, inc: [], alertas: [], internas: [] };
     d.tramos.push(t);
     if (t.in && t.out) {
       t.min = (new Date(t.out.ts) - new Date(t.in.ts)) / 60000; d.min += t.min;
@@ -308,9 +310,9 @@ function calcularJornadas(empId) {
   keys.forEach((k, i) => {
     const d = dias[k];
     const E = emp(empId), diaria = (E ? E.jornadaSemanal : 40) / 5 * 60;
-    if (!DB.config.horasExtra && d.min > diaria + (DB.config.toleranciaExtra ?? 15)) d.alertas.push(`${fmtDur(d.min)} h trabajadas: supera la jornada de ${fmtDur(diaria)} h y en la empresa no se hacen horas extra`);
+    if (!DB.config.horasExtra && d.min > diaria + (DB.config.toleranciaExtra ?? 15)) d.internas.push(`${fmtDur(d.min)} h trabajadas: supera la jornada de ${fmtDur(diaria)} h y en la empresa no se hacen horas extra`);
     else if (d.min > maxDia) d.alertas.push(`${fmtDur(d.min)} h trabajadas: supera ${DB.config.maxDiaria} h ordinarias diarias (art. 34.3 ET)`);
-    if (!esLaborable(k) && d.tramos.length) d.alertas.push(`Fichaje en día no laborable (${nombreFestivo(k) || motivoCierre(k) || (keyToDate(k).getDay() === 0 ? 'domingo' : 'sábado')}): el taller está cerrado`);
+    if (!esLaborable(k) && d.tramos.length) d.internas.push(`Fichaje en día no laborable (${nombreFestivo(k) || motivoCierre(k) || (keyToDate(k).getDay() === 0 ? 'domingo' : 'sábado')}): el taller está cerrado`);
     const prev = dias[keys[i-1]];
     if (prev) {
       const lastOut = prev.tramos.map(t => t.out).filter(Boolean).pop(), firstIn = d.tramos.map(t => t.in).find(Boolean);
@@ -715,6 +717,7 @@ async function activarNFC() {
     reader.onreading = ev => {
       S.lastUid = { uid: ev.serialNumber || '(vacío)', t: new Date() };
       if (S.nfcCapture) { const cb = S.nfcCapture; S.nfcCapture = null; return cb(ev.serialNumber); }
+      if (S.view === 'trab') { if (!S.auth.trab) loginTarjeta(ev.serialNumber); return; }
       if (S.view === 'terminal') fichar(ev.serialNumber, 'NFC');
     };
     reader.onreadingerror = () => flash('error', 'No se pudo leer el llavero', 'Vuelva a acercarlo al lector');
@@ -769,7 +772,23 @@ function render() {
   tick();
 }
 
+const CONSULTA_SEG = 60;
+function loginTarjeta(uidRaw) {
+  const uid = normUid(uidRaw), e = DB.empleados.find(x => x.uid === uid && x.activo);
+  if (!e) { toast('Tarjeta no asignada a ningún trabajador'); audit('terminal', 'CONSULTA_TARJETA_DESCONOCIDA', fmtUid(uid)); saveDB(); return; }
+  S.auth.trab = e.id; S.trabPorTarjeta = true; S.trabExpira = Date.now() + CONSULTA_SEG * 1000; S.mes = mesActual();
+  audit(e.nombre, 'LOGIN_TRABAJADOR', 'Consulta de su registro con tarjeta'); saveDB(); feedback('ENTRADA'); render();
+}
+function salirConsulta() {
+  if (S.auth.trab) audit(emp(S.auth.trab)?.nombre || '?', 'LOGOUT_TRABAJADOR', S.trabPorTarjeta ? 'Cierre de consulta' : '');
+  S.auth.trab = null; S.trabPorTarjeta = false; S.view = 'terminal'; saveDB(); render();
+}
 function tick() {
+  if (S.view === 'trab') {
+    const idle = Date.now() - (S.ultimaAccion || 0);
+    if (S.auth.trab && S.trabPorTarjeta) { const q = Math.ceil((S.trabExpira - Date.now()) / 1000); if (q <= 0) return salirConsulta(); const c = $('#trabCount'); if (c) c.textContent = q; }
+    else if (!S.auth.trab && idle > CONSULTA_SEG * 1000 && 'NDEFReader' in window && S.nfc === 'activo') { S.view = 'terminal'; render(); return; }
+  }
   const n = new Date();
   const c = $('#tclock'); if (c) c.textContent = fmtHoraS(n);
   const d = $('#tdate'); if (d) d.textContent = n.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -791,6 +810,7 @@ function vTerminal() {
     ${tap}
     ${S.uidPendiente && Date.now() - S.uidPendiente.t < 90000 ? `<button class="btn" style="font-size:18px;padding:12px 20px" data-act="asignarTarjeta">Asignar la tarjeta ${esc(fmtUid(S.uidPendiente.uid))} a un empleado</button>` : ''}
     ${ultimosHTML()}
+    <button class="btn" style="font-size:17px;padding:10px 22px" data-act="go" data-v="trab">Consultar mis horas</button>
     <div class="tstatus">${nfcChip}
       <span class="chip ${online() ? 'ok' : 'bad'}"><span class="dot"></span>${online() ? 'Conectado' : 'Sin conexión · los fichajes se guardan en el terminal'}</span>
       ${DB.queue.length ? `<span class="chip warn">${DB.queue.length} fichaje(s) pendientes de sincronizar</span>` : ''}
@@ -815,14 +835,18 @@ function ultimosHTML() {
 
 /* ---------- Trabajador ---------- */
 function vTrabajador() {
-  if (!S.auth.trab) return `<div class="card login"><h2>Consultar mi registro</h2>
-    <p class="muted small">Cada persona trabajadora puede consultar y descargar su registro de jornada en cualquier momento.</p>
-    <form data-form="loginTrab" class="grid"><label class="f">NIF<input name="nif" required autocomplete="off"></label>
-    <label class="f">PIN<input name="pin" type="password" required inputmode="numeric"></label><button class="btn p">Entrar</button></form>
-    ${esDemo() ? '<div class="hint">Demo: NIF de cualquier empleado (ver Administración → Empleados); el PIN son las 4 últimas cifras del NIF.</div>' : ''}</div>`;
+  if (!S.auth.trab) return `<div class="card login" style="text-align:center"><h2>Consultar mi registro</h2>
+    <div class="consulta">${NFC_SVG}<div class="big">Acerque su tarjeta</div><div class="muted">Verá sus fichajes y horas del mes. Solo los suyos.</div></div>
+    ${S.nfc === 'activo' ? '<span class="chip ok"><span class="dot"></span>Lector NFC activo</span>' : `<button class="btn" data-act="nfc">Activar lector NFC</button>`}
+    ${esDemo() ? `<div class="hint" style="text-align:left">Demo sin lector: <select id="simConsulta">${DB.empleados.filter(e => e.activo && e.uid).map(e => `<option value="${e.uid}">${esc(e.nombre)}</option>`).join('')}</select> <button class="btn s" data-act="simConsulta">Simular tarjeta</button></div>` : ''}
+    <details style="margin-top:14px;text-align:left"><summary class="small muted">Entrar sin tarjeta (NIF y PIN, desde el ordenador)</summary>
+    <form data-form="loginTrab" class="grid" style="margin-top:8px"><label class="f">NIF<input name="nif" required autocomplete="off"></label>
+    <label class="f">PIN<input name="pin" type="password" required inputmode="numeric"></label><button class="btn p">Entrar</button></form></details>
+    <button class="btn" style="margin-top:14px;width:100%" data-act="go" data-v="terminal">Volver al terminal</button></div>`;
   const e = emp(S.auth.trab), r = informeMensual(e.id, S.mes);
-  return `<div class="card"><div class="row" style="justify-content:space-between">
-      <div><h2>${esc(e.nombre)}</h2><div class="muted">${esc(e.puesto)} · NIF ${esc(e.nif)} · ${estaDentro(e.id) ? '<span class="chip ok">Ahora: dentro</span>' : '<span class="chip">Ahora: fuera</span>'}</div></div>
+  return `${S.trabPorTarjeta ? `<div class="banner info row" style="justify-content:space-between;align-items:center"><span>Consulta abierta con tu tarjeta · se cerrará sola en <b id="trabCount">${CONSULTA_SEG}</b> s</span><button class="btn p" style="font-size:17px;padding:10px 22px" data-act="salirConsulta">Salir</button></div>` : ''}
+  <div class="card"><div class="row" style="justify-content:space-between">
+      <div><h2>${esc(e.nombre)}</h2><div class="muted">${esc(e.puesto)}${e.nif ? ' · NIF ' + esc(e.nif) : ''} · ${estaDentro(e.id) ? '<span class="chip ok">Ahora: dentro</span>' : '<span class="chip">Ahora: fuera</span>'}</div></div>
       <div class="row"><label class="f">Mes<input type="month" data-bind="mes" value="${S.mes}"></label>
       <button class="btn" data-act="pdf" data-who="self">PDF</button><button class="btn" data-act="xls" data-who="self">Excel</button></div></div></div>
     ${resumenKPIs(r)}
@@ -908,7 +932,7 @@ function incidenciasPendientes(dias = 35) {
     for (const k of Object.keys(js).sort()) if (k >= lim) {
       const d = js[k];
       d.tramos.forEach(t => { if (!t.enCurso && (!t.in || !t.out)) out.push({ e, fecha: k, falta: t.in ? 'SALIDA' : 'ENTRADA', ref: t.in || t.out }); });
-      d.alertas.forEach(a => out.push({ e, fecha: k, alerta: a }));
+      [...d.alertas, ...d.internas].forEach(a => out.push({ e, fecha: k, alerta: a }));
     }
   }
   return out.sort((a, b) => b.fecha.localeCompare(a.fecha));
@@ -1191,7 +1215,7 @@ const ACT = {
   go: d => { S.view = d.v; S.flash = null; render(); },
   tab: d => { S.adminTab = d.t; render(); },
   logout: () => { if (S.auth.admin) audit('Administración', 'LOGOUT', ''); if (S.auth.insp) audit(S.auth.insp, 'LOGOUT_INSPECCION', ''); if (S.auth.trab) audit(emp(S.auth.trab).nombre, 'LOGOUT_TRABAJADOR', '');
-    S.auth = { admin: false, insp: null, trab: null }; saveDB(); S.view = 'terminal'; render(); },
+    S.auth = { admin: false, insp: null, trab: null }; S.trabPorTarjeta = false; saveDB(); S.view = 'terminal'; render(); },
   nfc: () => activarNFC(),
   simTap: d => fichar(d.uid, 'SIMULADOR'),
   simUnknown: () => fichar('04DEADBEEF0001', 'SIMULADOR'),
@@ -1207,6 +1231,8 @@ const ACT = {
     <form data-form="corregir" class="grid"><input type="hidden" name="seq" value="${d.seq}"><label class="f">Fecha<input type="date" name="fecha" value="${dayKey(r.ts)}" required></label><label class="f">Hora correcta<input type="time" name="hora" value="${fmtHora(r.ts)}" required></label>
     <label class="f">Motivo<input name="motivo" required minlength="5"></label><div class="row"><button type="button" class="btn" data-act="closeModal">Cancelar</button><button class="btn p">Guardar corrección</button></div></form>`); },
   closeModal: () => { S.modal = null; render(); },
+  salirConsulta: () => salirConsulta(),
+  simConsulta: () => loginTarjeta($('#simConsulta').value),
   asignarTarjeta: () => {
     if (!S.uidPendiente) return;
     const libres = DB.empleados.filter(e => e.activo).sort((a, b) => (a.uid ? 1 : 0) - (b.uid ? 1 : 0) || a.nombre.localeCompare(b.nombre));
@@ -1331,6 +1357,7 @@ const FORM = {
     audit('Administración', 'AJUSTES', 'Actualizados'); saveDB(); toast('Ajustes guardados'); render(); },
 };
 
+['click', 'scroll', 'touchstart', 'keydown'].forEach(ev => document.addEventListener(ev, () => { S.ultimaAccion = Date.now(); if (S.trabPorTarjeta && S.auth.trab) S.trabExpira = Date.now() + CONSULTA_SEG * 1000; }, { passive: true, capture: true }));
 document.addEventListener('click', e => {
   const a = e.target.closest('[data-act]'); if (!a) return;
   if (a.dataset.act === 'closeModal' && e.target !== a && a.classList.contains('modal-bg')) return;
