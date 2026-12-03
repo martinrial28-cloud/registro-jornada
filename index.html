@@ -772,7 +772,7 @@ function render() {
   tick();
 }
 
-const CONSULTA_SEG = 60;
+const CONSULTA_SEG = 30;
 function loginTarjeta(uidRaw) {
   const uid = normUid(uidRaw), e = DB.empleados.find(x => x.uid === uid && x.activo);
   if (!e) { toast('Tarjeta no asignada a ningún trabajador'); audit('terminal', 'CONSULTA_TARJETA_DESCONOCIDA', fmtUid(uid)); saveDB(); return; }
